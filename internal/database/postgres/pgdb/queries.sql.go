@@ -1050,7 +1050,7 @@ func (q *Queries) GetApiKeysMetadataByAppID(ctx context.Context, appID pgtype.UU
 }
 
 const getAppByID = `-- name: GetAppByID :one
-SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url FROM apps
+SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url, gcp_secret_version_name_public, gcp_secret_version_name_private FROM apps
 WHERE id = $1 LIMIT 1
 `
 
@@ -1070,6 +1070,8 @@ func (q *Queries) GetAppByID(ctx context.Context, id pgtype.UUID) (App, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.GitUrl,
+		&i.GcpSecretVersionNamePublic,
+		&i.GcpSecretVersionNamePrivate,
 	)
 	return i, err
 }
@@ -3242,21 +3244,23 @@ func (q *Queries) InsertApiKeyBranchRule(ctx context.Context, arg InsertApiKeyBr
 }
 
 const insertApp = `-- name: InsertApp :one
-INSERT INTO apps (id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO apps (id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, gcp_secret_version_name_public, gcp_secret_version_name_private)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING id
 `
 
 type InsertAppParams struct {
-	ID                 pgtype.UUID `json:"id"`
-	Name               string      `json:"name"`
-	KeysMode           *string     `json:"keys_mode"`
-	SealedPublicKey    *string     `json:"sealed_public_key"`
-	SealedPrivateKey   *string     `json:"sealed_private_key"`
-	PathPublicKey      *string     `json:"path_public_key"`
-	PathPrivateKey     *string     `json:"path_private_key"`
-	AwsSecretIDPublic  *string     `json:"aws_secret_id_public"`
-	AwsSecretIDPrivate *string     `json:"aws_secret_id_private"`
+	ID                          pgtype.UUID `json:"id"`
+	Name                        string      `json:"name"`
+	KeysMode                    *string     `json:"keys_mode"`
+	SealedPublicKey             *string     `json:"sealed_public_key"`
+	SealedPrivateKey            *string     `json:"sealed_private_key"`
+	PathPublicKey               *string     `json:"path_public_key"`
+	PathPrivateKey              *string     `json:"path_private_key"`
+	AwsSecretIDPublic           *string     `json:"aws_secret_id_public"`
+	AwsSecretIDPrivate          *string     `json:"aws_secret_id_private"`
+	GcpSecretVersionNamePublic  *string     `json:"gcp_secret_version_name_public"`
+	GcpSecretVersionNamePrivate *string     `json:"gcp_secret_version_name_private"`
 }
 
 func (q *Queries) InsertApp(ctx context.Context, arg InsertAppParams) (pgtype.UUID, error) {
@@ -3270,6 +3274,8 @@ func (q *Queries) InsertApp(ctx context.Context, arg InsertAppParams) (pgtype.UU
 		arg.PathPrivateKey,
 		arg.AwsSecretIDPublic,
 		arg.AwsSecretIDPrivate,
+		arg.GcpSecretVersionNamePublic,
+		arg.GcpSecretVersionNamePrivate,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)

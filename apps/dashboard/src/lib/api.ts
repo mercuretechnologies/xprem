@@ -37,7 +37,12 @@ export const describeApiError = (
   };
 };
 
-export type KeysMode = 'local' | 'aws-secrets-manager' | 'environment' | 'database';
+export type KeysMode =
+  | 'local'
+  | 'aws-secrets-manager'
+  | 'gcp-secret-manager'
+  | 'environment'
+  | 'database';
 
 export type KeysConfig = {
   mode: KeysMode;
@@ -45,6 +50,8 @@ export type KeysConfig = {
   privatePath?: string;
   publicSecretId?: string;
   privateSecretId?: string;
+  publicSecretVersionName?: string;
+  privateSecretVersionName?: string;
   publicB64?: string;
   privateB64?: string;
   sealedPublicKey?: string;

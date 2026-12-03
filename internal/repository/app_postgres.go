@@ -20,29 +20,33 @@ func NewPostgresAppRepository(engine *database.Engine) *PostgresAppRepository {
 }
 
 type InsertAppParameters struct {
-	ID                 string
-	Name               string
-	KeysMode           *string
-	SealedPublicKey    *string
-	SealedPrivateKey   *string
-	PathPublicKey      *string
-	PathPrivateKey     *string
-	AwsSecretIDPublic  *string
-	AwsSecretIDPrivate *string
+	ID                          string
+	Name                        string
+	KeysMode                    *string
+	SealedPublicKey             *string
+	SealedPrivateKey            *string
+	PathPublicKey               *string
+	PathPrivateKey              *string
+	AwsSecretIDPublic           *string
+	AwsSecretIDPrivate          *string
+	GcpSecretVersionNamePublic  *string
+	GcpSecretVersionNamePrivate *string
 }
 
 func (s *PostgresAppRepository) InsertApp(ctx context.Context, app InsertAppParameters) (string, error) {
 	appID := ToPgUUID(app.ID)
 	params := pgdb.InsertAppParams{
-		ID:                 appID,
-		Name:               app.Name,
-		KeysMode:           app.KeysMode,
-		SealedPublicKey:    app.SealedPublicKey,
-		SealedPrivateKey:   app.SealedPrivateKey,
-		PathPublicKey:      app.PathPublicKey,
-		PathPrivateKey:     app.PathPrivateKey,
-		AwsSecretIDPublic:  app.AwsSecretIDPublic,
-		AwsSecretIDPrivate: app.AwsSecretIDPrivate,
+		ID:                          appID,
+		Name:                        app.Name,
+		KeysMode:                    app.KeysMode,
+		SealedPublicKey:             app.SealedPublicKey,
+		SealedPrivateKey:            app.SealedPrivateKey,
+		PathPublicKey:               app.PathPublicKey,
+		PathPrivateKey:              app.PathPrivateKey,
+		AwsSecretIDPublic:           app.AwsSecretIDPublic,
+		AwsSecretIDPrivate:          app.AwsSecretIDPrivate,
+		GcpSecretVersionNamePublic:  app.GcpSecretVersionNamePublic,
+		GcpSecretVersionNamePrivate: app.GcpSecretVersionNamePrivate,
 	}
 	insertedAppId, err := s.engine.Queries.InsertApp(ctx, params)
 	if err != nil {
@@ -135,12 +139,14 @@ func (s *PostgresAppRepository) GetAppByID(ctx context.Context, id string) (conf
 				}
 				return "" // or your default fallback string mode
 			}(),
-			SealedPublicKey:  safeStr(row.SealedPublicKey),
-			SealedPrivateKey: safeStr(row.SealedPrivateKey),
-			PublicPath:       safeStr(row.PathPublicKey),
-			PrivatePath:      safeStr(row.PathPrivateKey),
-			PublicSecretId:   safeStr(row.AwsSecretIDPublic),
-			PrivateSecretId:  safeStr(row.AwsSecretIDPrivate),
+			SealedPublicKey:          safeStr(row.SealedPublicKey),
+			SealedPrivateKey:         safeStr(row.SealedPrivateKey),
+			PublicPath:               safeStr(row.PathPublicKey),
+			PrivatePath:              safeStr(row.PathPrivateKey),
+			PublicSecretId:           safeStr(row.AwsSecretIDPublic),
+			PrivateSecretId:          safeStr(row.AwsSecretIDPrivate),
+			PublicSecretVersionName:  safeStr(row.GcpSecretVersionNamePublic),
+			PrivateSecretVersionName: safeStr(row.GcpSecretVersionNamePrivate),
 		},
 		CreatedAt: time.Duration(row.CreatedAt.Time.UnixMilli()),
 	}, nil
