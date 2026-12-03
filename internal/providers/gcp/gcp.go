@@ -22,23 +22,31 @@ var (
 
 func GetClient() (*storage.Client, error) {
 	initGCSClient.Do(func() {
-		ctx := context.Background()
-		var opts []option.ClientOption
-		b64Creds := config.GetEnv("GOOGLE_APPLICATION_CREDENTIALS_B64")
-		if b64Creds != "" {
-			creds, err := base64.StdEncoding.DecodeString(b64Creds)
-			if err != nil {
-				gcsClientErr = fmt.Errorf("error decoding GOOGLE_APPLICATION_CREDENTIALS_B64: %w", err)
-				return
-			}
-			opts = append(opts, option.WithCredentialsJSON(creds))
+		opts, err := clientOptions()
+		if err != nil {
+			gcsClientErr = err
+			return
 		}
-		gcsClient, gcsClientErr = storage.NewClient(ctx, opts...)
+		gcsClient, gcsClientErr = storage.NewClient(context.Background(), opts...)
 		if gcsClientErr != nil {
 			gcsClientErr = fmt.Errorf("error initializing GCS client: %w", gcsClientErr)
 		}
 	})
 	return gcsClient, gcsClientErr
+}
+
+// clientOptions authenticates with GOOGLE_APPLICATION_CREDENTIALS_B64 when it
+// is set, and with Application Default Credentials otherwise.
+func clientOptions() ([]option.ClientOption, error) {
+	b64Creds := config.GetEnv("GOOGLE_APPLICATION_CREDENTIALS_B64")
+	if b64Creds == "" {
+		return nil, nil
+	}
+	creds, err := base64.StdEncoding.DecodeString(b64Creds)
+	if err != nil {
+		return nil, fmt.Errorf("error decoding GOOGLE_APPLICATION_CREDENTIALS_B64: %w", err)
+	}
+	return []option.ClientOption{option.WithCredentialsJSON(creds)}, nil
 }
 
 type googleCreds struct {
