@@ -10,11 +10,12 @@ import (
 	"xprem/config"
 	"xprem/internal/crypto"
 	"xprem/internal/providers/aws"
+	"xprem/internal/providers/gcp"
 )
 
 // GetPublicExpoKey returns the PEM-encoded Expo public signing key for the
-// given app, resolving it from the app's KeysConfig (local file, AWS Secrets
-// Manager, or inline b64). Returns "" on any read failure, callers that need
+// given app, resolving it from the app's KeysConfig (local file, AWS or Google
+// Secret Manager, inline b64, or the database). Returns "" on any read failure, callers that need
 // to differentiate "not configured" from "read error" should use
 // ReadExpoKey with the "public" selector.
 func GetPublicExpoKey(app config.AppConfig) string {
@@ -84,6 +85,11 @@ func readExpoKey(app config.AppConfig, public bool) string {
 			return decodeB64(k.PublicB64)
 		}
 		return decodeB64(k.PrivateB64)
+	case config.KeysModeGCPSM:
+		if public {
+			return gcp.FetchSecret(k.PublicSecretVersionName)
+		}
+		return gcp.FetchSecret(k.PrivateSecretVersionName)
 	case config.KeysModeDatabase:
 		aad := AppKeyAAD(app.Id, public)
 		if public {
