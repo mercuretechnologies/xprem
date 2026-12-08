@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	secretmanager "google.golang.org/api/secretmanager/v1"
 )
 
@@ -26,8 +27,8 @@ var (
 	secretManagerErr     error
 	initSecretManager    sync.Once
 
-	secretCache   sync.Map
-	secretCacheMu sync.Mutex
+	secretCache  sync.Map
+	secretFlight singleflight.Group
 )
 
 func getSecretManager() (*secretmanager.Service, error) {
@@ -56,13 +57,17 @@ func FetchSecret(versionName string) string {
 	if value, ok := cachedSecretValue(versionName); ok {
 		return value
 	}
-	// One flight per expired secret; concurrent callers wait and reuse it.
-	secretCacheMu.Lock()
-	defer secretCacheMu.Unlock()
+	// One read per version; other versions are not held up.
+	value, _, _ := secretFlight.Do(versionName, func() (any, error) {
+		return readSecret(versionName), nil
+	})
+	return value.(string)
+}
+
+func readSecret(versionName string) string {
 	if value, ok := cachedSecretValue(versionName); ok {
 		return value
 	}
-
 	service, err := getSecretManager()
 	if err != nil {
 		log.Printf("Failed to read secret %s: %v", versionName, err)
