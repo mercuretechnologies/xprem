@@ -556,7 +556,7 @@ func (r *fakeChannelRepo) GetChannelBranchMapping(_ context.Context, _, channelN
 	return &mappingCopy, nil
 }
 
-type fakeAppRepo struct{}
+type fakeAppRepo struct{ SigningKeyWriter }
 
 func (fakeAppRepo) InsertApp(_ context.Context, _ repository.InsertAppParameters) (string, error) {
 	return "", nil

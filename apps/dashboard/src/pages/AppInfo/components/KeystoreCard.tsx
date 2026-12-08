@@ -2,6 +2,7 @@ import { Key } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { AppDetails } from '@/lib/api';
+import { ManagedSigningKeys } from './ManagedSigningKeys';
 
 type KeystoreCardProps = {
   isLoading: boolean;
@@ -68,10 +69,7 @@ export const KeystoreCard = ({ isLoading, appData }: KeystoreCardProps) => {
             )}
 
             {appData?.keys?.mode === 'database' && (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                The key pair used to sign updates is stored encrypted in the database. There is
-                nothing to configure on your side.
-              </p>
+              <ManagedSigningKeys key={appData.id} appId={appData.id} />
             )}
           </div>
         )}

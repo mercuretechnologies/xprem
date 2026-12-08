@@ -8,6 +8,7 @@ import (
 	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"xprem/config"
 	"xprem/internal/types"
 )
 
@@ -46,6 +47,7 @@ type App struct {
 	GitUrl                      *string            `json:"git_url"`
 	GcpSecretVersionNamePublic  *string            `json:"gcp_secret_version_name_public"`
 	GcpSecretVersionNamePrivate *string            `json:"gcp_secret_version_name_private"`
+	AdditionalSigningKeys       config.SigningKeys `json:"additional_signing_keys"`
 }
 
 type AuditExportState struct {

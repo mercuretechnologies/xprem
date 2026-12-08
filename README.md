@@ -62,6 +62,14 @@ Most providers are already supported. If yours is missing, feel free to open an 
 | **Cache** | <img src=".github/img/logos/redis.svg" height="14" alt="" /> Redis &nbsp;·&nbsp; in-memory |
 | **Key store** | <img src=".github/img/logos/aws-secrets-manager.svg" height="16" alt="" /> AWS Secrets Manager &nbsp;·&nbsp; <img src=".github/img/logos/google-cloud.svg" height="14" alt="" /> Google Secret Manager &nbsp;·&nbsp; environment variables &nbsp;·&nbsp; local key files &nbsp;·&nbsp; sealed in the database |
 
+### Rotate a database-managed signing certificate
+
+1. In the dashboard, open **App info → Signing keys** and select **Generate signing key**.
+2. Download its certificate and set `updates.codeSigningCertificate` to the PEM file in your app. Set `updates.codeSigningMetadata.keyid` to the new key ID and keep `alg` set to `rsa-v1_5-sha256`.
+3. Ship a new native build before the old certificate expires. Expo recommends setting a new `runtimeVersion` when you change certificates. [Expo key rotation guide](https://docs.expo.dev/eas-update/code-signing/#key-rotation)
+4. Keep both keys active while you support both builds. xprem uses the key ID requested by each build to sign its manifest and directives. Older builds that request a signature without a key ID use `main`.
+5. Select **Retire** when builds using the old certificate can stop receiving updates. On deployments with per-replica caches, signing-key changes can take up to 10 seconds to reach every replica.
+
 ## Deployment
 
 xprem is one Go process, deployed as a single instance or as many replicas as you need. The project ships a Docker image and a Helm chart to keep the deployment simple, plus `npx eoas server:init`, a utility that sets up the environment for your configuration.

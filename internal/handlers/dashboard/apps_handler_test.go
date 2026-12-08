@@ -19,6 +19,7 @@ import (
 
 // fakeAppRepo serves a fixed app list; only GetApps matters here.
 type fakeAppRepo struct {
+	services.SigningKeyWriter
 	apps []config.AppDescriptor
 }
 
@@ -96,6 +97,7 @@ func TestGetAppsHandlerFiltersAfterCacheRead(t *testing.T) {
 }
 
 type mutableAppRepo struct {
+	services.SigningKeyWriter
 	app config.AppConfig
 }
 

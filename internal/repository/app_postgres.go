@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 	"xprem/config"
@@ -122,6 +123,30 @@ func safeStr(p *string) string {
 	return *p
 }
 
+func (s *PostgresAppRepository) AddSigningKey(ctx context.Context, appID, keyID string, pair config.SigningKey) error {
+	data, err := json.Marshal(pair)
+	if err != nil {
+		return err
+	}
+	n, err := s.engine.Queries.AddAppSigningKey(ctx, pgdb.AddAppSigningKeyParams{
+		AppID: ToPgUUID(appID), KeyID: keyID, KeyPair: data,
+	})
+	if err == nil && n == 0 {
+		return ErrSigningKeysChanged
+	}
+	return err
+}
+
+func (s *PostgresAppRepository) RetireSigningKey(ctx context.Context, appID, keyID string) error {
+	n, err := s.engine.Queries.RetireAppSigningKey(ctx, pgdb.RetireAppSigningKeyParams{
+		AppID: ToPgUUID(appID), KeyID: keyID,
+	})
+	if err == nil && n == 0 {
+		return ErrSigningKeysChanged
+	}
+	return err
+}
+
 func (s *PostgresAppRepository) GetAppByID(ctx context.Context, id string) (config.AppConfig, error) {
 	pgAppID := ToPgUUID(id)
 	row, err := s.engine.Queries.GetAppByID(ctx, pgAppID)
@@ -148,6 +173,7 @@ func (s *PostgresAppRepository) GetAppByID(ctx context.Context, id string) (conf
 			PublicSecretVersionName:  safeStr(row.GcpSecretVersionNamePublic),
 			PrivateSecretVersionName: safeStr(row.GcpSecretVersionNamePrivate),
 		},
-		CreatedAt: time.Duration(row.CreatedAt.Time.UnixMilli()),
+		CreatedAt:             time.Duration(row.CreatedAt.Time.UnixMilli()),
+		AdditionalSigningKeys: row.AdditionalSigningKeys,
 	}, nil
 }

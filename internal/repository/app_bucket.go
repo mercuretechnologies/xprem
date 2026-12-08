@@ -10,6 +10,14 @@ import (
 
 type BucketAppRepository struct{}
 
+func (s *BucketAppRepository) AddSigningKey(context.Context, string, string, config.SigningKey) error {
+	return ErrNotSupportedInStatelessMode
+}
+
+func (s *BucketAppRepository) RetireSigningKey(context.Context, string, string) error {
+	return ErrNotSupportedInStatelessMode
+}
+
 func NewBucketAppRepository() *BucketAppRepository {
 	return &BucketAppRepository{}
 }

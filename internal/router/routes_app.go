@@ -37,6 +37,11 @@ func registerAppRoutes(
 		NeedsPermission(rbac.PermAppRename, rbac.FallbackAdminOnly))
 	app.route(http.MethodGet, "/certificate", container.AppHandler.DownloadAppCertificateHandler,
 		NeedsPermission(rbac.PermCertificateRead, rbac.FallbackAdminOnly))
+	app.route(http.MethodGet, "/signing-keys", container.AppHandler.ListSigningKeysHandler, AnyViewer())
+	app.route(http.MethodPost, "/signing-keys", container.AppHandler.GenerateSigningKeyHandler,
+		NeedsPermission(rbac.PermCertificateManage, rbac.FallbackAdminOnly))
+	app.route(http.MethodDelete, "/signing-keys/{KEY_ID}", container.AppHandler.RetireSigningKeyHandler,
+		NeedsPermission(rbac.PermCertificateManage, rbac.FallbackAdminOnly))
 
 	app.route(http.MethodGet, "/branches", container.BranchHandler.GetBranchesHandler,
 		AnyViewer())

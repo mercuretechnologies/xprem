@@ -14,8 +14,8 @@ import (
 // The read-through caches of the update-delivery hot path: in steady state a
 // manifest or asset poll is answered without a single repository read.
 //
-// The short TTLs below are the freshness bound for operator changes: nothing
-// invalidates these keys. Signatures can live longer: their key embeds the
+// The short TTLs below bound freshness across replicas with local caches.
+// Signing-key writes also invalidate the app config. Signatures can live longer: their key embeds the
 // signing key fingerprint and the content hash, so a stale entry can never be
 // served.
 const (

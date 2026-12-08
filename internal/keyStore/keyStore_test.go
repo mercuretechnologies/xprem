@@ -9,7 +9,24 @@ import (
 	"xprem/internal/crypto"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestRotatedKeysRemainBoundToAppAndKeyID(t *testing.T) {
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	key, err := SealSigningKey("app-a", "new", "certificate", "private")
+	require.NoError(t, err)
+	app := config.AppConfig{Id: "app-a", Keys: config.KeysConfig{Mode: config.KeysModeDatabase}, AdditionalSigningKeys: config.SigningKeys{"new": key}}
+	private, err := PrivateSigningKey(app, "new")
+	require.NoError(t, err)
+	require.Equal(t, "private", private)
+	app.AdditionalSigningKeys["other"] = key
+	_, err = PrivateSigningKey(app, "other")
+	require.Error(t, err)
+	app.Id = "app-b"
+	_, err = RotatedCertificate(app, "new")
+	require.Error(t, err)
+}
 
 // Two distinct b64-encoded PEM stubs. Contents are not real keys, the point
 // of these tests is that each app's own KeysConfig drives key resolution, not
