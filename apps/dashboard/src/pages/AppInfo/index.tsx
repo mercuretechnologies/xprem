@@ -74,6 +74,7 @@ export const AppInfo = () => {
   });
 
   const appData = appDetailsQuery.data;
+  const isDownloadAvailable = appData?.keys?.mode === 'database';
 
   useEffect(() => {
     if (appData?.name) {
@@ -299,7 +300,11 @@ export const AppInfo = () => {
           </div>
         )}
 
-        <KeystoreCard isLoading={appDetailsQuery.isLoading} appData={appData} />
+        <KeystoreCard
+          isLoading={appDetailsQuery.isLoading}
+          appData={appData}
+          showCertificates={isDownloadAvailable}
+        />
 
         {CONTROL_PLANE_ENABLED && canDeleteApp && (
           <div className="overflow-hidden rounded-xl border border-destructive/30">

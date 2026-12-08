@@ -2,11 +2,12 @@ import { Key } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { AppDetails } from '@/lib/api';
-import { ManagedSigningKeys } from './ManagedSigningKeys';
+import { SigningKeys } from './SigningKeys';
 
 type KeystoreCardProps = {
   isLoading: boolean;
   appData: AppDetails | undefined;
+  showCertificates: boolean;
 };
 
 const KeyPathRow = ({ label, value }: { label: string; value?: string }) => (
@@ -18,7 +19,7 @@ const KeyPathRow = ({ label, value }: { label: string; value?: string }) => (
   </div>
 );
 
-export const KeystoreCard = ({ isLoading, appData }: KeystoreCardProps) => {
+export const KeystoreCard = ({ isLoading, appData, showCertificates }: KeystoreCardProps) => {
   return (
     <Card>
       <CardContent className="space-y-4 p-5">
@@ -68,8 +69,12 @@ export const KeystoreCard = ({ isLoading, appData }: KeystoreCardProps) => {
               </div>
             )}
 
-            {appData?.keys?.mode === 'database' && (
-              <ManagedSigningKeys key={appData.id} appId={appData.id} />
+            {appData && showCertificates && (
+              <SigningKeys
+                key={appData.id}
+                appId={appData.id}
+                databaseManaged={appData.keys?.mode === 'database'}
+              />
             )}
           </div>
         )}

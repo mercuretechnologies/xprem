@@ -6,9 +6,15 @@ import { useAppPermission } from '@/ee/lib/PermissionsContext';
 import { useToast } from '@/hooks/use-toast';
 import { api, describeApiError } from '@/lib/api';
 
-export function ManagedSigningKeys({ appId }: { appId: string }) {
+export function SigningKeys({
+  appId,
+  databaseManaged,
+}: {
+  appId: string;
+  databaseManaged: boolean;
+}) {
   const canRead = useAppPermission('certificate:read', 'admin-only');
-  const canManage = useAppPermission('certificate:manage', 'admin-only');
+  const canManage = useAppPermission('certificate:manage', 'admin-only') && databaseManaged;
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ['signingKeys', appId];
