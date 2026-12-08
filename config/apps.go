@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +40,13 @@ const (
 	KeysModeAWSSM       KeysMode = "aws-secrets-manager"
 	KeysModeEnvironment KeysMode = "environment"
 	KeysModeDatabase    KeysMode = "database"
+	KeysModeGCPSM       KeysMode = "gcp-secret-manager"
 )
+
+// gcpSecretVersionName matches a full Secret Manager version resource name,
+// with a version number or "latest". The client puts it in the request path
+// unescaped, so only the characters Google allows in each segment pass.
+var gcpSecretVersionName = regexp.MustCompile(`^projects/[a-z0-9-]+/secrets/[A-Za-z0-9_-]+/versions/([0-9]+|latest)$`)
 
 // KeysConfig is a tagged union: exactly one set of fields must be populated,
 // matched by Mode. Validated at LoadConfig time, downstream code assumes a
@@ -62,6 +69,11 @@ type KeysConfig struct {
 	// mode=database
 	SealedPublicKey  string `json:"sealedPublicKey,omitempty"`
 	SealedPrivateKey string `json:"sealedPrivateKey,omitempty"`
+
+	// mode=gcp-secret-manager: version resource names,
+	// projects/{project}/secrets/{secret}/versions/{version}
+	PublicSecretVersionName  string `json:"publicSecretVersionName,omitempty"`
+	PrivateSecretVersionName string `json:"privateSecretVersionName,omitempty"`
 }
 
 // AppConfig is the resolved configuration for one app. In stateless mode it
@@ -256,8 +268,10 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 	// No config.IsDBMode() check here since to avoid circular depdency
 	isDBMode := os.Getenv("DB_URL") != ""
 	allowedModes := []string{string(KeysModeLocal), string(KeysModeAWSSM), string(KeysModeEnvironment)}
+	// gcp-secret-manager is DB mode only, like database: an app gets it when
+	// created through the API, and stateless mode has no env vars for it.
 	if isDBMode {
-		allowedModes = append(allowedModes, string(KeysModeDatabase))
+		allowedModes = append(allowedModes, string(KeysModeDatabase), string(KeysModeGCPSM))
 	}
 
 	if k.Mode == "" {
@@ -267,28 +281,29 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 	hasLocal := k.PublicPath != "" || k.PrivatePath != ""
 	hasAWSSM := k.PublicSecretId != "" || k.PrivateSecretId != ""
 	hasEnv := k.PublicB64 != "" || k.PrivateB64 != ""
+	hasGCPSM := k.PublicSecretVersionName != "" || k.PrivateSecretVersionName != ""
 
 	switch k.Mode {
 	case KeysModeLocal:
 		if k.PublicPath == "" || k.PrivatePath == "" {
 			return fmt.Errorf("%s: mode=local requires publicPath and privatePath", prefix)
 		}
-		if hasAWSSM || hasEnv {
-			return fmt.Errorf("%s: mode=local must not set aws-sm or b64 fields", prefix)
+		if hasAWSSM || hasEnv || hasGCPSM {
+			return fmt.Errorf("%s: mode=local must not set aws-sm, gcp-sm or b64 fields", prefix)
 		}
 	case KeysModeAWSSM:
 		if k.PublicSecretId == "" || k.PrivateSecretId == "" {
 			return fmt.Errorf("%s: mode=aws-secrets-manager requires publicSecretId and privateSecretId", prefix)
 		}
-		if hasLocal || hasEnv {
-			return fmt.Errorf("%s: mode=aws-secrets-manager must not set local or b64 fields", prefix)
+		if hasLocal || hasEnv || hasGCPSM {
+			return fmt.Errorf("%s: mode=aws-secrets-manager must not set local, gcp-sm or b64 fields", prefix)
 		}
 	case KeysModeEnvironment:
 		if k.PublicB64 == "" || k.PrivateB64 == "" {
 			return fmt.Errorf("%s: mode=environment requires publicB64 and privateB64", prefix)
 		}
-		if hasLocal || hasAWSSM {
-			return fmt.Errorf("%s: mode=environment must not set local or aws-sm fields", prefix)
+		if hasLocal || hasAWSSM || hasGCPSM {
+			return fmt.Errorf("%s: mode=environment must not set local, aws-sm or gcp-sm fields", prefix)
 		}
 		if err := validatePEMKeyB64(k.PublicB64, prefix+".publicB64"); err != nil {
 			return err
@@ -300,11 +315,36 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 		if !isDBMode {
 			return fmt.Errorf("%s: mode=database is not allowed when DB_URL is not set", prefix)
 		}
-		if hasLocal || hasAWSSM {
-			return fmt.Errorf("%s: mode=database must not set local or aws-sm fields", prefix)
+		if hasLocal || hasAWSSM || hasGCPSM {
+			return fmt.Errorf("%s: mode=database must not set local, aws-sm or gcp-sm fields", prefix)
+		}
+	case KeysModeGCPSM:
+		if !isDBMode {
+			return fmt.Errorf("%s: mode=gcp-secret-manager is not allowed when DB_URL is not set", prefix)
+		}
+		if k.PublicSecretVersionName == "" || k.PrivateSecretVersionName == "" {
+			return fmt.Errorf("%s: mode=gcp-secret-manager requires publicSecretVersionName and privateSecretVersionName", prefix)
+		}
+		if hasLocal || hasAWSSM || hasEnv {
+			return fmt.Errorf("%s: mode=gcp-secret-manager must not set local, aws-sm or b64 fields", prefix)
+		}
+		if err := validateGCPSecretVersionName(k.PublicSecretVersionName, prefix+".publicSecretVersionName"); err != nil {
+			return err
+		}
+		if err := validateGCPSecretVersionName(k.PrivateSecretVersionName, prefix+".privateSecretVersionName"); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("%s.mode=%q is invalid (expected %s)", prefix, k.Mode, strings.Join(allowedModes, "|"))
+	}
+	return nil
+}
+
+// validateGCPSecretVersionName fails fast on a bare secret name or a typo,
+// which would otherwise only surface at the first manifest signature.
+func validateGCPSecretVersionName(name, fieldPath string) error {
+	if !gcpSecretVersionName.MatchString(name) {
+		return fmt.Errorf("%s %q must be a version resource name (projects/{project}/secrets/{secret}/versions/{version})", fieldPath, name)
 	}
 	return nil
 }
