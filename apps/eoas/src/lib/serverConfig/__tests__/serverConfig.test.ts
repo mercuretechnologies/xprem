@@ -256,6 +256,22 @@ describe('helm values', () => {
     expect(content).not.toContain('bWFzdGVyLWtleQ==');
   });
 
+  it('passes the Google credentials outside gcs storage, as optional', () => {
+    const envEntry = (choices: ServerChoices): unknown =>
+      (parseYamlFile(renderHelmValues(choices)).environment as { name: string }[]).find(
+        entry => entry.name === 'GOOGLE_APPLICATION_CREDENTIALS_B64'
+      );
+    expect(envEntry(helmChoices)).toEqual({
+      name: 'GOOGLE_APPLICATION_CREDENTIALS_B64',
+      enabled: true,
+      required: false,
+    });
+    expect(envEntry({ ...helmChoices, storage: 'gcs', gcsBucketName: 'my-bucket' })).toEqual({
+      name: 'GOOGLE_APPLICATION_CREDENTIALS_B64',
+      required: true,
+    });
+  });
+
   it('routes the maxmind credentials through the secrets overlay', () => {
     const geoChoices: ServerChoices = {
       ...helmChoices,

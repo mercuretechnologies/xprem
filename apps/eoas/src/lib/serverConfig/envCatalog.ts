@@ -167,6 +167,13 @@ export const ENV_SECTIONS: EnvSection[] = [
         comment: 'Service account with Storage Admin on the bucket; also signs delivery URLs.',
       },
       {
+        name: 'GOOGLE_APPLICATION_CREDENTIALS_B64',
+        applies: c => c.storage !== 'gcs',
+        required: false,
+        value: () => '<base64 service-account.json>',
+        comment: 'Only for apps whose signing keys are in Google Secret Manager.',
+      },
+      {
         name: 'AZURE_BLOB_CONTAINER_NAME',
         applies: c => c.storage === 'azure',
         required: true,

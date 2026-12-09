@@ -12,6 +12,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+	"golang.org/x/sync/singleflight"
 )
 
 var (
@@ -63,8 +64,8 @@ func applyS3ClientOptions(o *s3.Options) {
 // Process-local only: secret values must never reach the shared cache. The
 // TTL bounds how long a rotated secret keeps being served.
 var (
-	secretCache   sync.Map
-	secretCacheMu sync.Mutex
+	secretCache  sync.Map
+	secretFlight singleflight.Group
 )
 
 const secretCacheTTL = 5 * time.Minute
@@ -77,18 +78,28 @@ type cachedSecret struct {
 // FetchSecret reads one Secrets Manager secret, memoized for secretCacheTTL:
 // signing paths call it per request.
 func FetchSecret(secretName string) string {
-	if entry, ok := secretCache.Load(secretName); ok {
-		if cached := entry.(cachedSecret); time.Since(cached.fetchedAt) < secretCacheTTL {
-			return cached.value
-		}
+	if value, ok := cachedSecretValue(secretName); ok {
+		return value
 	}
-	// One flight per expired secret; concurrent callers wait and reuse it.
-	secretCacheMu.Lock()
-	defer secretCacheMu.Unlock()
-	if entry, ok := secretCache.Load(secretName); ok {
-		if cached := entry.(cachedSecret); time.Since(cached.fetchedAt) < secretCacheTTL {
-			return cached.value
-		}
+	// One read per secret; other secrets are not held up.
+	value, _, _ := secretFlight.Do(secretName, func() (any, error) {
+		return readSecret(secretName), nil
+	})
+	return value.(string)
+}
+
+func cachedSecretValue(secretName string) (string, bool) {
+	entry, ok := secretCache.Load(secretName)
+	if !ok {
+		return "", false
+	}
+	cached := entry.(cachedSecret)
+	return cached.value, time.Since(cached.fetchedAt) < secretCacheTTL
+}
+
+func readSecret(secretName string) string {
+	if value, ok := cachedSecretValue(secretName); ok {
+		return value
 	}
 
 	cfg, err := awsconfig.LoadDefaultConfig(context.TODO())
