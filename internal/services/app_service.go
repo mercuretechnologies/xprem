@@ -61,8 +61,8 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 	}
 	// Apps are only ever created through the control plane, the bucket repository
 	// rejects InsertApp, so creation always happens at runtime, from the
-	// dashboard (database, aws-secrets-manager) or the API (which also takes
-	// gcp-secret-manager). Neither legacy mode can carry usable key material
+	// dashboard, which offers database, aws-secrets-manager and
+	// gcp-secret-manager. Neither legacy mode can carry usable key material
 	// for a new app: local key paths would have to already exist on every
 	// replica and cannot be provisioned from the UI, and the apps table has no
 	// column for an inline b64 key, so an environment-mode app would persist

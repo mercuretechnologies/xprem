@@ -32,6 +32,8 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
   const [keysMode, setKeysMode] = useState<KeysMode>('database');
   const [publicSecretId, setPublicSecretId] = useState('');
   const [privateSecretId, setPrivateSecretId] = useState('');
+  const [publicSecretVersionName, setPublicSecretVersionName] = useState('');
+  const [privateSecretVersionName, setPrivateSecretVersionName] = useState('');
 
   const [importStep, setImportStep] = useState<ImportStep>('token');
   const [accessToken, setAccessToken] = useState('');
@@ -82,6 +84,8 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
     setKeysMode('database');
     setPublicSecretId('');
     setPrivateSecretId('');
+    setPublicSecretVersionName('');
+    setPrivateSecretVersionName('');
     setImportStep('token');
     setAccessToken('');
     setAccounts(null);
@@ -116,6 +120,10 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
     ...(keysMode === 'aws-secrets-manager' && {
       publicSecretId: publicSecretId.trim(),
       privateSecretId: privateSecretId.trim(),
+    }),
+    ...(keysMode === 'gcp-secret-manager' && {
+      publicSecretVersionName: publicSecretVersionName.trim(),
+      privateSecretVersionName: privateSecretVersionName.trim(),
     }),
   };
 
@@ -247,6 +255,10 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
     setPublicSecretId,
     privateSecretId,
     setPrivateSecretId,
+    publicSecretVersionName,
+    setPublicSecretVersionName,
+    privateSecretVersionName,
+    setPrivateSecretVersionName,
 
     importStep,
     setImportStep,

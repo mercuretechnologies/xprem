@@ -74,7 +74,9 @@ export const AppInfo = () => {
   });
 
   const appData = appDetailsQuery.data;
-  const isDownloadAvailable = appData?.keys?.mode === 'database';
+  // The modes the certificate endpoint serves.
+  const isDownloadAvailable =
+    appData?.keys?.mode === 'database' || appData?.keys?.mode === 'gcp-secret-manager';
 
   useEffect(() => {
     if (appData?.name) {
