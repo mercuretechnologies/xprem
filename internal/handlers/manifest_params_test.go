@@ -52,7 +52,7 @@ func TestManifestParamsReadsEveryHeader(t *testing.T) {
 	assert.Equal(t, "device-1", params.ClientID)
 	assert.Equal(t, "11111111-1111-4111-8111-111111111111", params.CurrentUpdateID)
 	assert.Equal(t, "33333333-3333-4333-8333-333333333333", params.EmbeddedUpdateID)
-	assert.Equal(t, "true", params.ExpectSignature)
+	assert.Equal(t, "main", params.SigningKeyID)
 	assert.Equal(t, "boom", params.ExpoFatalError)
 	assert.Equal(t, `"22222222-2222-4222-8222-222222222222"`, params.RecentFailedUpdateIDs)
 }
@@ -91,6 +91,33 @@ func TestManifestParamsLeavesAbsentHeadersEmpty(t *testing.T) {
 	assert.Empty(t, params.CurrentUpdateID)
 	assert.Empty(t, params.ExpoFatalError)
 	assert.Empty(t, params.RecentFailedUpdateIDs)
+	assert.Empty(t, params.SigningKeyID)
+}
+
+func TestManifestSigningKeyNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		header []string
+		want   string
+	}{
+		{[]string{"true"}, "main"},
+		{[]string{"sig"}, "main"},
+		{[]string{`sig, keyid="main", alg="rsa-v1_5-sha256"`}, "main"},
+		{[]string{`sig, example="a, b"`, `keyid="next"`}, "next"},
+	} {
+		r := validManifestRequest("/manifest")
+		for _, line := range tc.header {
+			r.Header.Add("expo-expect-signature", line)
+		}
+		params, err := manifestParams(r, "req")
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, params.SigningKeyID)
+	}
+	for _, header := range []string{`sig, keyid=""`, `sig, keyid`, `keyid="broken`} {
+		r := validManifestRequest("/manifest")
+		r.Header.Set("expo-expect-signature", header)
+		_, err := manifestParams(r, "req")
+		assert.Error(t, err)
+	}
 }
 
 // Platform and runtime version fall back to the query string for clients that

@@ -1662,11 +1662,28 @@ export class ApiClient {
   }
 
   // The one route that answers something other than JSON.
-  public async downloadAppCertificate(appId: string): Promise<string> {
+  public async downloadAppCertificate(appId: string, keyId: string): Promise<string> {
     return this.request<string>(
-      `/api/apps/${encodeURIComponent(appId)}/certificate`,
+      `/api/apps/${encodeURIComponent(appId)}/certificate?keyid=${encodeURIComponent(keyId)}`,
       { method: 'GET' },
       'text'
+    );
+  }
+
+  public async listSigningKeys(appId: string) {
+    return this.request<string[]>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`);
+  }
+
+  public async generateSigningKey(appId: string) {
+    return this.request<{ keyId: string }>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`, {
+      method: 'POST',
+    });
+  }
+
+  public async retireSigningKey(appId: string, keyId: string) {
+    return this.request<void>(
+      `/api/apps/${encodeURIComponent(appId)}/signing-keys/${encodeURIComponent(keyId)}`,
+      { method: 'DELETE' }
     );
   }
 

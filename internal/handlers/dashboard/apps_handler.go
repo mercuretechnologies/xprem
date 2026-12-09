@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"xprem/config"
 	cache2 "xprem/internal/cache"
 	"xprem/internal/dashboard"
 	"xprem/internal/handlers"
+	"xprem/internal/keyStore"
 	"xprem/internal/repository"
 	"xprem/internal/services"
 	"xprem/internal/validation"
+
+	"github.com/gorilla/mux"
 )
 
 // AppVisibilityFilter narrows the dashboard app list to what the requesting
@@ -253,9 +257,9 @@ func (h *AppHandler) DownloadAppCertificateHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app)
+	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app, r.URL.Query().Get("keyid"))
 	if err != nil {
-		handlers.RenderError(w, http.StatusInternalServerError, "An internal error occurred while downloading the app certificate.")
+		renderSigningKeyError(w, err)
 		return
 	}
 
@@ -266,4 +270,54 @@ func (h *AppHandler) DownloadAppCertificateHandler(w http.ResponseWriter, r *htt
 
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(pemCertificateString))
+}
+
+func renderSigningKeyError(w http.ResponseWriter, err error) {
+	switch {
+	case validation.IsValidationError(err):
+		handlers.RenderError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, keyStore.ErrUnknownSigningKey):
+		handlers.RenderError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, repository.ErrSigningKeysChanged):
+		handlers.RenderError(w, http.StatusConflict, err.Error())
+	default:
+		log.Printf("Signing key operation failed: %v", err)
+		handlers.RenderError(w, http.StatusInternalServerError, "Could not access the app signing keys.")
+	}
+}
+
+func (h *AppHandler) ListSigningKeysHandler(w http.ResponseWriter, r *http.Request) {
+	app := services.AppFromContext(r.Context())
+	if app == nil {
+		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
+		return
+	}
+	handlers.RenderJSON(w, http.StatusOK, services.SigningKeyIDs(*app))
+}
+
+func (h *AppHandler) GenerateSigningKeyHandler(w http.ResponseWriter, r *http.Request) {
+	app := services.AppFromContext(r.Context())
+	if app == nil {
+		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
+		return
+	}
+	keyID, err := h.appService.GenerateSigningKey(r.Context(), *app)
+	if err != nil {
+		renderSigningKeyError(w, err)
+		return
+	}
+	handlers.RenderJSON(w, http.StatusCreated, map[string]string{"keyId": keyID})
+}
+
+func (h *AppHandler) RetireSigningKeyHandler(w http.ResponseWriter, r *http.Request) {
+	app := services.AppFromContext(r.Context())
+	if app == nil {
+		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
+		return
+	}
+	if err := h.appService.RetireSigningKey(r.Context(), *app, mux.Vars(r)["KEY_ID"]); err != nil {
+		renderSigningKeyError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

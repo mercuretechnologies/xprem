@@ -14,6 +14,28 @@ import (
 	"xprem/internal/types"
 )
 
+const addAppSigningKey = `-- name: AddAppSigningKey :execrows
+UPDATE apps
+SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[$1::text], $2::jsonb),
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $3 AND keys_mode = 'database' AND $1 <> 'main'
+  AND NOT (additional_signing_keys ? $1)
+`
+
+type AddAppSigningKeyParams struct {
+	KeyID   string      `json:"key_id"`
+	KeyPair []byte      `json:"key_pair"`
+	AppID   pgtype.UUID `json:"app_id"`
+}
+
+func (q *Queries) AddAppSigningKey(ctx context.Context, arg AddAppSigningKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addAppSigningKey, arg.KeyID, arg.KeyPair, arg.AppID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const adoptionBreakdown = `-- name: AdoptionBreakdown :many
 SELECT current_update_id, COUNT(*) AS device_count
 FROM device_identity
@@ -1050,7 +1072,7 @@ func (q *Queries) GetApiKeysMetadataByAppID(ctx context.Context, appID pgtype.UU
 }
 
 const getAppByID = `-- name: GetAppByID :one
-SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url, gcp_secret_version_name_public, gcp_secret_version_name_private FROM apps
+SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url, gcp_secret_version_name_public, gcp_secret_version_name_private, additional_signing_keys FROM apps
 WHERE id = $1 LIMIT 1
 `
 
@@ -1072,6 +1094,7 @@ func (q *Queries) GetAppByID(ctx context.Context, id pgtype.UUID) (App, error) {
 		&i.GitUrl,
 		&i.GcpSecretVersionNamePublic,
 		&i.GcpSecretVersionNamePrivate,
+		&i.AdditionalSigningKeys,
 	)
 	return i, err
 }
@@ -5991,6 +6014,35 @@ func (q *Queries) ResolveDeviceUpdateFailures(ctx context.Context, arg ResolveDe
 		arg.UpdateUuid,
 		arg.ObservedAt,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retireAppSigningKey = `-- name: RetireAppSigningKey :execrows
+UPDATE apps
+SET sealed_public_key = CASE WHEN $1::text = 'main' THEN NULL ELSE sealed_public_key END,
+    sealed_private_key = CASE WHEN $1 = 'main' THEN NULL ELSE sealed_private_key END,
+    additional_signing_keys = additional_signing_keys - $1::text,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $2 AND keys_mode = 'database'
+  AND CASE WHEN $1 = 'main'
+      THEN sealed_private_key <> '' AND additional_signing_keys <> '{}'::jsonb
+      ELSE additional_signing_keys ? $1 AND
+           (sealed_private_key <> '' OR additional_signing_keys - $1::text <> '{}'::jsonb)
+      END
+`
+
+type RetireAppSigningKeyParams struct {
+	KeyID string      `json:"key_id"`
+	AppID pgtype.UUID `json:"app_id"`
+}
+
+// Check the other active keys on the row being updated. Two operators retiring
+// different keys concurrently cannot both remove the last usable key.
+func (q *Queries) RetireAppSigningKey(ctx context.Context, arg RetireAppSigningKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireAppSigningKey, arg.KeyID, arg.AppID)
 	if err != nil {
 		return 0, err
 	}

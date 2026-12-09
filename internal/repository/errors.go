@@ -8,6 +8,8 @@ import (
 
 var ErrNotSupportedInStatelessMode = errors.New("operation not supported in stateless mode")
 
+var ErrSigningKeysChanged = errors.New("signing keys changed or only one active key remains")
+
 // ErrPublishBlockedByActiveRollout and ErrRolloutSupersededByNewerUpdate are the
 // two refusal reasons of the conditional MarkUpdateAsChecked stamp.
 var ErrPublishBlockedByActiveRollout = errors.New("update cannot become visible: a progressive rollout is active on its branch and runtime version")

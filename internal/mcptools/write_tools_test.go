@@ -238,7 +238,7 @@ func (c contextCapturingWriter) RepublishPublishGroup(_ context.Context, _, _, _
 	return &services.GroupOperationResult{}, nil
 }
 
-func (c contextCapturingWriter) RetrieveAppCertificate(ctx context.Context, _ string) (string, error) {
+func (c contextCapturingWriter) RetrieveAppCertificate(ctx context.Context, _, _ string) (string, error) {
 	c.onCertificate(ctx)
 	return "-----BEGIN CERTIFICATE-----", nil
 }

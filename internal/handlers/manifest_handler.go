@@ -11,6 +11,7 @@ import (
 	"xprem/internal/services"
 	"xprem/internal/types"
 
+	"github.com/dunglas/httpsfv"
 	"github.com/google/uuid"
 )
 
@@ -136,6 +137,31 @@ func requestedBranch(r *http.Request) string {
 	return branchName
 }
 
+// Expo sends a structured dictionary. Older clients just asked for a
+// signature ("true" or "sig") and always received the original key.
+func requestedSigningKey(header []string) (string, error) {
+	if len(header) == 0 || (len(header) == 1 && header[0] == "") {
+		return "", nil
+	}
+	if len(header) == 1 && header[0] == "?1" {
+		return config.MainSigningKeyID, nil
+	}
+	dict, err := httpsfv.UnmarshalDictionary(header)
+	if err != nil {
+		return "", errors.New("invalid expo-expect-signature dictionary")
+	}
+	member, found := dict.Get("keyid")
+	if !found {
+		return config.MainSigningKeyID, nil
+	}
+	item, ok := member.(httpsfv.Item)
+	id, isString := item.Value.(string)
+	if !ok || !isString || id == "" {
+		return "", errors.New("expo-expect-signature keyid must be a non-empty string")
+	}
+	return id, nil
+}
+
 func manifestParams(r *http.Request, requestID string) (services.ManifestRequestParams, error) {
 	appId := resolveAppID(r)
 	if appId == "" {
@@ -168,6 +194,10 @@ func manifestParams(r *http.Request, requestID string) (services.ManifestRequest
 	if runtimeVersion == "" {
 		return services.ManifestRequestParams{}, errors.New("No runtime version provided")
 	}
+	keyID, err := requestedSigningKey(r.Header.Values("expo-expect-signature"))
+	if err != nil {
+		return services.ManifestRequestParams{}, err
+	}
 
 	return services.ManifestRequestParams{
 		RequestID:             requestID,
@@ -181,7 +211,7 @@ func manifestParams(r *http.Request, requestID string) (services.ManifestRequest
 		ClientID:              r.Header.Get("EAS-Client-ID"),
 		CurrentUpdateID:       r.Header.Get("expo-current-update-id"),
 		EmbeddedUpdateID:      r.Header.Get("expo-embedded-update-id"),
-		ExpectSignature:       r.Header.Get("expo-expect-signature"),
+		SigningKeyID:          keyID,
 		ExpoFatalError:        r.Header.Get("expo-fatal-error"),
 		RecentFailedUpdateIDs: r.Header.Get("Expo-Recent-Failed-Update-Ids"),
 	}, nil

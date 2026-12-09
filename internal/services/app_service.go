@@ -26,6 +26,7 @@ type AppService struct {
 }
 
 type AppRepository interface {
+	SigningKeyWriter
 	InsertApp(ctx context.Context, app repository.InsertAppParameters) (string, error)
 	DeleteAppByID(ctx context.Context, id string) error
 	GetApps(ctx context.Context) ([]config.AppDescriptor, error)
@@ -191,6 +192,7 @@ func (s *AppService) GetAppByID(ctx context.Context, appId string) (config.AppCo
 // PresentApp is the dashboard view of an app: secrets stripped, key paths
 // masked, display name resolved.
 func (s *AppService) PresentApp(ctx context.Context, app config.AppConfig) config.AppConfig {
+	app.AdditionalSigningKeys = nil
 	app.AccessToken = ""
 	app.Keys.SealedPrivateKey = ""
 	app.Keys.SealedPublicKey = ""
@@ -261,32 +263,35 @@ func (s *AppService) UpdateAppGitURL(ctx context.Context, app config.AppConfig, 
 	return nil
 }
 
-func (s *AppService) RetrieveAppCertificate(ctx context.Context, appId string) (string, error) {
+func (s *AppService) RetrieveAppCertificate(ctx context.Context, appId, keyID string) (string, error) {
 	app, err := s.appRepo.GetAppByID(ctx, appId)
 	if err != nil {
 		return "", err
 	}
-	return s.CertificateFor(ctx, app)
+	return s.CertificateFor(ctx, app, keyID)
 }
 
 // CertificateFor wraps the app's public key in a self-signed code-signing
 // certificate.
-func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig) (string, error) {
-	if app.Keys.Mode != config.KeysModeDatabase && app.Keys.Mode != config.KeysModeGCPSM {
-		return "", fmt.Errorf("app with id %s does not use database or gcp-secret-manager keys mode", app.Id)
+func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, keyID string) (string, error) {
+	if keyID == "" {
+		keyID = config.MainSigningKeyID
 	}
-	publicKey := keyStore.GetPublicExpoKey(app)
-	privateKey := keyStore.GetPrivateExpoKey(app)
-	// Deterministic serial number by hashing the public key so it never changes
-	hash := sha256.Sum256([]byte(publicKey))
-	serialNumber := new(big.Int).SetBytes(hash[:8])
-
-	// 2. Deterministic Validity: Use the database app creation timestamp
-	// Convert your 13-digit millisecond timestamp safely
-	notBefore := time.UnixMilli(int64(app.CreatedAt)).UTC().Add(-1 * time.Hour)
-	pemCertificateString, err := crypto.GenerateSelfSignedCodeSigningCertificateFromPEM(publicKey, privateKey, app.Name, serialNumber, notBefore)
+	if app.Keys.Mode != config.KeysModeDatabase && app.Keys.Mode != config.KeysModeGCPSM {
+		return "", validation.Errorf("keys.mode", "certificate download requires database or gcp-secret-manager keys")
+	}
+	if !app.HasSigningKey(keyID) {
+		return "", keyStore.ErrUnknownSigningKey
+	}
+	var certificate string
+	var err error
+	if keyID == config.MainSigningKeyID {
+		certificate, err = signingCertificate(keyStore.GetPublicExpoKey(app), keyStore.GetPrivateExpoKey(app), app.Name, time.UnixMilli(int64(app.CreatedAt)))
+	} else {
+		certificate, err = keyStore.RotatedCertificate(app, keyID)
+	}
 	if err != nil {
-		return "", fmt.Errorf("failed to wrap public key in self-signed certificate: %w", err)
+		return "", err
 	}
 	// The one read we audit: key material access, behind its own permission.
 	recordManagementEvent(ctx, s.onAuditEvent, auditlog.Event{
@@ -295,6 +300,13 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig) (
 		TargetID:      app.Id,
 		TargetDisplay: app.Name,
 		AppID:         app.Id,
+		Metadata:      map[string]any{"key_id": keyID},
 	})
-	return pemCertificateString, nil
+	return certificate, nil
+}
+
+func signingCertificate(publicKey, privateKey, name string, createdAt time.Time) (string, error) {
+	hash := sha256.Sum256([]byte(publicKey))
+	serial := new(big.Int).SetBytes(hash[:8])
+	return crypto.GenerateSelfSignedCodeSigningCertificateFromPEM(publicKey, privateKey, name, serial, createdAt.UTC().Add(-time.Hour))
 }
