@@ -16,6 +16,28 @@ RETURNING id;
 DELETE FROM apps
 WHERE id = $1;
 
+-- name: AddAppSigningKey :execrows
+UPDATE apps
+SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[@key_id::text], @key_pair::jsonb),
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = @app_id AND keys_mode = 'database' AND @key_id <> 'main'
+  AND NOT (additional_signing_keys ? @key_id);
+
+-- name: RetireAppSigningKey :execrows
+-- Check the other active keys on the row being updated. Two operators retiring
+-- different keys concurrently cannot both remove the last usable key.
+UPDATE apps
+SET sealed_public_key = CASE WHEN @key_id::text = 'main' THEN NULL ELSE sealed_public_key END,
+    sealed_private_key = CASE WHEN @key_id = 'main' THEN NULL ELSE sealed_private_key END,
+    additional_signing_keys = additional_signing_keys - @key_id::text,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = @app_id AND keys_mode = 'database'
+  AND CASE WHEN @key_id = 'main'
+      THEN sealed_private_key <> '' AND additional_signing_keys <> '{}'::jsonb
+      ELSE additional_signing_keys ? @key_id AND
+           (sealed_private_key <> '' OR additional_signing_keys - @key_id::text <> '{}'::jsonb)
+      END;
+
 -- name: UpdateAppNameByID :execresult
 UPDATE apps 
 SET name = $2, updated_at = CURRENT_TIMESTAMP

@@ -76,7 +76,7 @@ type BundlePatchReader interface {
 }
 
 type CertificateReader interface {
-	RetrieveAppCertificate(ctx context.Context, appId string) (string, error)
+	RetrieveAppCertificate(ctx context.Context, appId, keyID string) (string, error)
 }
 
 type BranchWriter interface {

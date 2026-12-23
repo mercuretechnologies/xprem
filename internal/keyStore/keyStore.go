@@ -2,6 +2,7 @@ package keyStore
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -25,6 +26,55 @@ func GetPublicExpoKey(app config.AppConfig) string {
 // GetPrivateExpoKey mirrors GetPublicExpoKey for the private half.
 func GetPrivateExpoKey(app config.AppConfig) string {
 	return readExpoKey(app, false)
+}
+
+var ErrUnknownSigningKey = errors.New("unknown or retired signing key")
+
+func PrivateSigningKey(app config.AppConfig, keyID string) (string, error) {
+	if !app.HasSigningKey(keyID) {
+		return "", ErrUnknownSigningKey
+	}
+	if keyID == config.MainSigningKeyID {
+		private := GetPrivateExpoKey(app)
+		if private == "" {
+			return "", errors.New("could not load the app signing key")
+		}
+		return private, nil
+	}
+	return openRotatedKey(app, keyID, false)
+}
+
+func RotatedCertificate(app config.AppConfig, keyID string) (string, error) {
+	return openRotatedKey(app, keyID, true)
+}
+
+func openRotatedKey(app config.AppConfig, keyID string, public bool) (string, error) {
+	key := app.AdditionalSigningKeys[keyID]
+	sealed := key.SealedPrivateKey
+	if public {
+		sealed = key.SealedCertificate
+	}
+	pem, err := crypto.UnsealAESGCM(sealed, []byte(ReadDBKeysMasterKey()), rotatedKeyAAD(app.Id, keyID, public))
+	return string(pem), err
+}
+
+// Rotated keys have distinct AAD even within the same app. Both IDs are
+// server-issued UUIDs. The original key keeps its historical AppKeyAAD.
+func rotatedKeyAAD(appID, keyID string, public bool) []byte {
+	return AppKeyAAD(appID+"|"+keyID, public)
+}
+
+func SealSigningKey(appID, keyID, certificate, privateKey string) (config.SigningKey, error) {
+	master := []byte(ReadDBKeysMasterKey())
+	cert, err := crypto.SealAESGCM([]byte(certificate), master, rotatedKeyAAD(appID, keyID, true))
+	if err != nil {
+		return config.SigningKey{}, err
+	}
+	private, err := crypto.SealAESGCM([]byte(privateKey), master, rotatedKeyAAD(appID, keyID, false))
+	if err != nil {
+		return config.SigningKey{}, err
+	}
+	return config.SigningKey{SealedCertificate: cert, SealedPrivateKey: private}, nil
 }
 
 // AppKeyAAD binds a mode=database sealed key blob to the app id it belongs to

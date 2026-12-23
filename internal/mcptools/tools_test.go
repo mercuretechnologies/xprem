@@ -51,7 +51,7 @@ func (fakeReadServices) ListPatches(_ context.Context, _ string, _ string, _ str
 	return []types.BundlePatch{{TargetUpdateId: "2", SourceUpdateId: "1", Status: types.BundlePatchStored}}, nil
 }
 
-func (fakeReadServices) RetrieveAppCertificate(_ context.Context, _ string) (string, error) {
+func (fakeReadServices) RetrieveAppCertificate(_ context.Context, _, _ string) (string, error) {
 	return "-----BEGIN CERTIFICATE-----", nil
 }
 

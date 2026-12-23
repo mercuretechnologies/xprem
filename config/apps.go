@@ -76,6 +76,17 @@ type KeysConfig struct {
 	PrivateSecretVersionName string `json:"privateSecretVersionName,omitempty"`
 }
 
+const MainSigningKeyID = "main"
+
+// Each rotated key has an immutable certificate and private key, both sealed
+// under the deployment master key. The existing main key uses KeysConfig.
+type SigningKey struct {
+	SealedCertificate string `json:"sealedCertificate"`
+	SealedPrivateKey  string `json:"sealedPrivateKey"`
+}
+
+type SigningKeys map[string]SigningKey
+
 // AppConfig is the resolved configuration for one app. In stateless mode it
 // is built from the flat env vars; in control-plane mode it is hydrated from
 // a database row. Each app has its own identity (id, accessToken) and signing
@@ -83,12 +94,21 @@ type KeysConfig struct {
 // dashboard, it does not participate in request routing, which always goes
 // by Id.
 type AppConfig struct {
-	Id          string        `json:"id"`
-	Name        string        `json:"name,omitempty"`
-	GitURL      string        `json:"gitUrl,omitempty"`
-	AccessToken string        `json:"accessToken,omitempty"`
-	Keys        KeysConfig    `json:"keys"`
-	CreatedAt   time.Duration `json:"createTime,omitempty"`
+	Id                    string        `json:"id"`
+	Name                  string        `json:"name,omitempty"`
+	GitURL                string        `json:"gitUrl,omitempty"`
+	AccessToken           string        `json:"accessToken,omitempty"`
+	Keys                  KeysConfig    `json:"keys"`
+	AdditionalSigningKeys SigningKeys   `json:"additionalSigningKeys,omitempty"`
+	CreatedAt             time.Duration `json:"createTime,omitempty"`
+}
+
+func (app AppConfig) HasSigningKey(id string) bool {
+	if id == MainSigningKeyID {
+		return app.Keys.Mode != KeysModeDatabase || app.Keys.SealedPrivateKey != ""
+	}
+	_, ok := app.AdditionalSigningKeys[id]
+	return app.Keys.Mode == KeysModeDatabase && ok
 }
 
 // AppDescriptor is the public-safe view of an AppConfig (no token, no keys)

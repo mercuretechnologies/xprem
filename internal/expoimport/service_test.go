@@ -28,6 +28,7 @@ func expoAuth(token string) types.Auth {
 }
 
 type importFakeAppRepo struct {
+	services.SigningKeyWriter
 	inserted  []repository.InsertAppParameters
 	deleted   []string
 	insertErr error

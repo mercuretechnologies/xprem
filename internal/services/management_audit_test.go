@@ -16,6 +16,7 @@ import (
 // else answers empty.
 
 type fakeMgmtAppRepo struct {
+	SigningKeyWriter
 	apps map[string]config.AppConfig
 }
 

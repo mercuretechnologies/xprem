@@ -15,11 +15,12 @@ type Permission string
 const NoPermission Permission = ""
 
 const (
-	PermAppDelete       Permission = "app:delete"
-	PermAppRename       Permission = "app:rename"
-	PermCertificateRead Permission = "certificate:read"
-	PermBranchCreate    Permission = "branch:create"
-	PermBranchDelete    Permission = "branch:delete"
+	PermAppDelete         Permission = "app:delete"
+	PermAppRename         Permission = "app:rename"
+	PermCertificateRead   Permission = "certificate:read"
+	PermCertificateManage Permission = "certificate:manage"
+	PermBranchCreate      Permission = "branch:create"
+	PermBranchDelete      Permission = "branch:delete"
 	// PermBranchProtect toggles the deletion lock on a branch. Deliberately
 	// separate from PermBranchDelete: locking production against an accidental
 	// delete is routine, deleting branches is not.
@@ -65,6 +66,7 @@ var AllPermissions = []Permission{
 	PermAppDelete,
 	PermAppRename,
 	PermCertificateRead,
+	PermCertificateManage,
 	PermBranchCreate,
 	PermBranchDelete,
 	PermBranchProtect,

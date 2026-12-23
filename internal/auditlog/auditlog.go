@@ -98,6 +98,8 @@ const (
 	ActionAPIKeyRestrictionsUpdated Action = "api_key.restrictions_updated"
 	ActionBranchProtectionUpdated   Action = "branch_protection.updated"
 	ActionCertificateDownloaded     Action = "certificate.downloaded"
+	ActionSigningKeyGenerated       Action = "signing_key.generated"
+	ActionSigningKeyRetired         Action = "signing_key.retired"
 
 	// Access control. permission.denied is the single event for authorization
 	// refusals (the RBAC middleware emits it, with OutcomeDenied); domain

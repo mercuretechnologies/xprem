@@ -14,6 +14,7 @@ export type Permission =
   | 'app:delete'
   | 'app:rename'
   | 'certificate:read'
+  | 'certificate:manage'
   | 'branch:create'
   | 'branch:delete'
   | 'branch:protect'

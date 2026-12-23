@@ -11,6 +11,7 @@ import (
 	"xprem/internal/services"
 	"xprem/internal/types"
 
+	"github.com/dunglas/httpsfv"
 	"github.com/google/uuid"
 )
 
@@ -136,6 +137,27 @@ func requestedBranch(r *http.Request) string {
 	return branchName
 }
 
+// Expo sends a structured dictionary naming the key it expects. Any other
+// value asking for a signature ("true", "1", a keyid that is not a string)
+// gets the original key, as every non-empty value did before keys could
+// rotate: refusing it would take updates away from a client whose only fault
+// is the syntax of its header.
+func requestedSigningKey(header []string) string {
+	if len(header) == 0 || (len(header) == 1 && header[0] == "") {
+		return ""
+	}
+	dict, err := httpsfv.UnmarshalDictionary(header)
+	if err != nil {
+		return config.MainSigningKeyID
+	}
+	member, _ := dict.Get("keyid")
+	item, _ := member.(httpsfv.Item)
+	if id, ok := item.Value.(string); ok && id != "" {
+		return id
+	}
+	return config.MainSigningKeyID
+}
+
 func manifestParams(r *http.Request, requestID string) (services.ManifestRequestParams, error) {
 	appId := resolveAppID(r)
 	if appId == "" {
@@ -181,7 +203,7 @@ func manifestParams(r *http.Request, requestID string) (services.ManifestRequest
 		ClientID:              r.Header.Get("EAS-Client-ID"),
 		CurrentUpdateID:       r.Header.Get("expo-current-update-id"),
 		EmbeddedUpdateID:      r.Header.Get("expo-embedded-update-id"),
-		ExpectSignature:       r.Header.Get("expo-expect-signature"),
+		SigningKeyID:          requestedSigningKey(r.Header.Values("expo-expect-signature")),
 		ExpoFatalError:        r.Header.Get("expo-fatal-error"),
 		RecentFailedUpdateIDs: r.Header.Get("Expo-Recent-Failed-Update-Ids"),
 	}, nil

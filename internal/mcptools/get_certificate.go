@@ -14,6 +14,7 @@ var certificateAccess = Access{Perm: "certificate:read", Fallback: FallbackAdmin
 
 type GetCertificateInput struct {
 	AppId string `json:"appId" jsonschema:"the app id, as returned by get_apps"`
+	KeyID string `json:"keyId,omitempty" jsonschema:"the signing key id, defaults to main"`
 }
 
 type GetCertificateOutput struct {
@@ -28,10 +29,10 @@ func getCertificateHandler(deps Deps) func(ctx context.Context, req *mcpprot.Cal
 		if err != nil {
 			return nil, GetCertificateOutput{}, err
 		}
-		certificate, err := deps.Certificates.RetrieveAppCertificate(ctx, input.AppId)
+		certificate, err := deps.Certificates.RetrieveAppCertificate(ctx, input.AppId, input.KeyID)
 		if err != nil {
 			log.Printf("mcp get_certificate failed for app %s: %v", input.AppId, err)
-			return nil, GetCertificateOutput{}, errors.New("could not retrieve the certificate; the app may not use database-managed keys")
+			return nil, GetCertificateOutput{}, errors.New("could not retrieve the certificate for this app and key ID")
 		}
 		return nil, GetCertificateOutput{CertificatePEM: certificate}, nil
 	}
