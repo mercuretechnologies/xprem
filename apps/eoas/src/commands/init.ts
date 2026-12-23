@@ -15,18 +15,22 @@ import { confirmAsync, promptAsync } from '../lib/prompts';
 import { ensurePrivateKeyIgnored, isValidUpdateUrl } from '../lib/utils';
 
 // A certificate does not carry its key ID, and a build that asks for another
-// key never accepts an update. The dashboard names the file it downloads
-// certificate-<key ID>.pem, and the certificate already configured keeps its
-// ID; anything else is the original key.
-function initialCodeSigningKeyId(config: ExpoConfig, certificatePath: string): string {
-  const fromFileName = /(?:^|[\\/])certificate-([\w-]+)\.pem$/.exec(certificatePath)?.[1];
-  if (fromFileName) {
-    return fromFileName;
+// key never accepts an update. The certificate already configured keeps its
+// ID, however its path is spelled. For a new one, the dashboard names the file
+// it downloads certificate-<key ID>.pem; anything else is the original key.
+function initialCodeSigningKeyId(
+  projectDir: string,
+  config: ExpoConfig,
+  certificatePath: string
+): string {
+  const configuredPath = config.updates?.codeSigningCertificate;
+  if (
+    configuredPath &&
+    path.resolve(projectDir, configuredPath) === path.resolve(projectDir, certificatePath)
+  ) {
+    return config.updates?.codeSigningMetadata?.keyid ?? 'main';
   }
-  if (config.updates?.codeSigningCertificate === certificatePath) {
-    return config.updates.codeSigningMetadata?.keyid ?? 'main';
-  }
-  return 'main';
+  return /(?:^|[\\/])certificate-([\w-]+)\.pem$/.exec(certificatePath)?.[1] ?? 'main';
 }
 
 export default class Init extends Command {
@@ -123,7 +127,7 @@ export default class Init extends Command {
         '  A build that asks for another key ID never accepts an update.',
       name: 'codeSigningKeyId',
       type: 'text',
-      initial: initialCodeSigningKeyId(config, codeSigningCertificatePath),
+      initial: initialCodeSigningKeyId(projectDir, config, codeSigningCertificatePath),
       // Also what keeps the ID from breaking out of the expression below.
       validate: v => /^[\w-]+$/.test(v),
     });

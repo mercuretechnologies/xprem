@@ -94,9 +94,25 @@ describe('init command', () => {
       },
     });
 
-    await runInit('./certs/rotated.pem');
+    // Another spelling of the configured path is still the same certificate.
+    await runInit('certs/rotated.pem');
 
     expect(writtenCodeSigningMetadata()).toEqual({ keyid: 'next', alg: 'rsa-v1_5-sha256' });
+  });
+
+  it('trusts the configured key ID over the file name of an unchanged certificate', async () => {
+    vi.mocked(getPrivateExpoConfigAsync).mockResolvedValue({
+      name: 'demo',
+      slug: 'demo',
+      updates: {
+        codeSigningCertificate: './certs/certificate-production.pem',
+        codeSigningMetadata: { keyid: 'main', alg: 'rsa-v1_5-sha256' },
+      },
+    });
+
+    await runInit('./certs/certificate-production.pem');
+
+    expect(keyIdQuestion().initial).toBe('main');
   });
 
   it('does not carry the configured key ID over to another certificate', async () => {
