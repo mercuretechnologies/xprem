@@ -145,6 +145,7 @@ describe('placeholdersToFill', () => {
       '<https://your-ota-domain>',
       '<postgresql://user:password@host:5432/xprem>',
     ]);
+    expect(placeholdersToFill('A=<x>\nB=<x>\n# C=<y>')).toEqual(['<x>']);
   });
 });
 
