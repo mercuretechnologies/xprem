@@ -7,7 +7,6 @@ import (
 	"time"
 	"xprem/config"
 	"xprem/internal/auditlog"
-	"xprem/internal/cache"
 	"xprem/internal/crypto"
 	"xprem/internal/keyStore"
 	"xprem/internal/validation"
@@ -67,7 +66,7 @@ func (s *AppService) RetireSigningKey(ctx context.Context, app config.AppConfig,
 }
 
 func (s *AppService) signingKeyChanged(ctx context.Context, app config.AppConfig, keyID string, action auditlog.Action) {
-	cache.GetCache().Delete(appConfigCacheKey(app.Id))
+	forgetAppConfig(app.Id)
 	recordManagementEvent(ctx, s.onAuditEvent, auditlog.Event{
 		Action:        action,
 		TargetType:    "app",
