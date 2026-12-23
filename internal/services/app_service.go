@@ -126,15 +126,21 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 
 	case config.KeysModeGCPSM:
 		// The keys can't be changed after creation, so an unreadable secret
-		// would leave an app that fails every signature for good.
+		// or two secrets that are not one key pair would leave an app that
+		// fails every signature for good.
 		probe := config.AppConfig{Id: appId.String(), Keys: keysConfig}
-		if keyStore.GetPublicExpoKey(probe) == "" {
+		publicKey := keyStore.GetPublicExpoKey(probe)
+		if publicKey == "" {
 			return "", validation.Errorf("keysConfig.publicSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PublicSecretVersionName)
 		}
-		if keyStore.GetPrivateExpoKey(probe) == "" {
+		privateKey := keyStore.GetPrivateExpoKey(probe)
+		if privateKey == "" {
 			return "", validation.Errorf("keysConfig.privateSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PrivateSecretVersionName)
+		}
+		if err := checkSecretKeyPair(keysConfig, publicKey, privateKey); err != nil {
+			return "", err
 		}
 		params.GcpSecretVersionNamePublic = &keysConfig.PublicSecretVersionName
 		params.GcpSecretVersionNamePrivate = &keysConfig.PrivateSecretVersionName
@@ -156,6 +162,28 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 		Metadata:      map[string]any{"keys_mode": modeStr},
 	})
 	return insertedAppId, nil
+}
+
+// checkSecretKeyPair refuses two readable secrets that are not one RSA key
+// pair: swapped fields, a value that is not a PEM key, or two unrelated keys.
+// Such an app would be created, then fail its signatures or hand out a
+// certificate that verifies none of them.
+func checkSecretKeyPair(keysConfig config.KeysConfig, publicKeyPEM, privateKeyPEM string) error {
+	publicKey, err := crypto.ParseRSAPublicKeyPEM(publicKeyPEM)
+	if err != nil {
+		return validation.Errorf("keysConfig.publicSecretVersionName",
+			"secret %q is not a PEM-encoded RSA public key", keysConfig.PublicSecretVersionName)
+	}
+	privateKey, err := crypto.ParseRSAPrivateKeyPEM(privateKeyPEM)
+	if err != nil {
+		return validation.Errorf("keysConfig.privateSecretVersionName",
+			"secret %q is not a PEM-encoded RSA private key", keysConfig.PrivateSecretVersionName)
+	}
+	if !privateKey.PublicKey.Equal(publicKey) {
+		return validation.Errorf("keysConfig", "the public key in secret %q does not match the private key in secret %q",
+			keysConfig.PublicSecretVersionName, keysConfig.PrivateSecretVersionName)
+	}
+	return nil
 }
 
 func (s *AppService) DeleteApp(ctx context.Context, app config.AppConfig) error {

@@ -8,8 +8,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
+	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -199,5 +202,78 @@ func TestUnsealAESGCMRejectsWrongMasterKey(t *testing.T) {
 	}
 	if _, err := UnsealAESGCM(sealed, []byte("fedcba9876543210fedcba9876543210"), aad); err == nil {
 		t.Error("expected unseal to fail under a different master key, got nil")
+	}
+}
+
+func TestParseRSAKeysPEM(t *testing.T) {
+	publicPEM, privatePEM, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("failed to generate key pair: %v", err)
+	}
+	publicKey, err := ParseRSAPublicKeyPEM(publicPEM)
+	if err != nil {
+		t.Fatalf("a public key must be accepted, got %v", err)
+	}
+	privateKey, err := ParseRSAPrivateKeyPEM(privatePEM)
+	if err != nil {
+		t.Fatalf("a private key must be accepted, got %v", err)
+	}
+	if !privateKey.PublicKey.Equal(publicKey) {
+		t.Error("the two halves of a generated pair must match")
+	}
+
+	notPublicKeys := map[string]string{
+		"private key":        privatePEM,
+		"not PEM":            "not a key",
+		"base64-wrapped PEM": base64.StdEncoding.EncodeToString([]byte(publicPEM)),
+	}
+	for name, value := range notPublicKeys {
+		if _, err := ParseRSAPublicKeyPEM(value); err == nil {
+			t.Errorf("%s: expected ParseRSAPublicKeyPEM to fail", name)
+		}
+	}
+	notPrivateKeys := map[string]string{
+		"public key":         publicPEM,
+		"not PEM":            "not a key",
+		"base64-wrapped PEM": base64.StdEncoding.EncodeToString([]byte(privatePEM)),
+	}
+	for name, value := range notPrivateKeys {
+		if _, err := ParseRSAPrivateKeyPEM(value); err == nil {
+			t.Errorf("%s: expected ParseRSAPrivateKeyPEM to fail", name)
+		}
+	}
+}
+
+func TestSelfSignedCertificateNeedsAMatchingKeyPair(t *testing.T) {
+	publicPEM, privatePEM, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("failed to generate key pair: %v", err)
+	}
+	otherPublicPEM, _, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("failed to generate key pair: %v", err)
+	}
+	notBefore := time.Now().Add(-time.Hour)
+
+	certificatePEM, err := GenerateSelfSignedCodeSigningCertificateFromPEM(publicPEM, privatePEM, "app", big.NewInt(1), notBefore)
+	if err != nil {
+		t.Fatalf("unexpected error for a matching pair: %v", err)
+	}
+	block, _ := pem.Decode([]byte(certificatePEM))
+	if block == nil {
+		t.Fatal("certificate is not PEM")
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("failed to parse certificate: %v", err)
+	}
+	if err := certificate.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature); err != nil {
+		t.Errorf("the certificate must verify what its private key signs: %v", err)
+	}
+
+	// Without the check, this would succeed with a certificate whose public
+	// key cannot verify anything signed by privatePEM.
+	if _, err := GenerateSelfSignedCodeSigningCertificateFromPEM(otherPublicPEM, privatePEM, "app", big.NewInt(1), notBefore); !errors.Is(err, ErrKeyPairMismatch) {
+		t.Errorf("expected ErrKeyPairMismatch, got %v", err)
 	}
 }
