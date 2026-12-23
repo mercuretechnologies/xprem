@@ -107,16 +107,18 @@ func readSecret(secretName string) string {
 		return value
 	}
 
-	// Bounded: every caller of this secret waits on this one read.
-	ctx, cancel := context.WithTimeout(context.Background(), secretAccessTimeout)
-	defer cancel()
-
-	cfg, err := awsconfig.LoadDefaultConfig(ctx)
+	// No deadline here: it would turn a slow metadata lookup, which the SDK
+	// bounds by itself and ignores when it fails, into a fatal error.
+	cfg, err := awsconfig.LoadDefaultConfig(context.Background())
 	if err != nil {
 		log.Fatalf("Failed to load AWS configuration: %v", err)
 	}
 
 	client := secretsmanager.NewFromConfig(cfg)
+
+	// Bounded: every caller of this secret waits on this one read.
+	ctx, cancel := context.WithTimeout(context.Background(), secretAccessTimeout)
+	defer cancel()
 
 	resp, err := client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: awssdk.String(secretName),

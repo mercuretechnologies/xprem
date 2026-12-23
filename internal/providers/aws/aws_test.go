@@ -97,3 +97,22 @@ func TestFetchSecretServesTheLastValueWhenTheReadTimesOut(t *testing.T) {
 	hang.Store(false)
 	assert.Equal(t, "new", FetchSecret(testSecretName))
 }
+
+func TestFetchSecretDoesNotTimeTheConfigurationLoad(t *testing.T) {
+	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeSecretString(w, "key")
+	})
+	// In auto mode the SDK asks the metadata service for the region while it
+	// loads the configuration: a token request, then the region request.
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("X-Aws-Ec2-Metadata-Token-Ttl-Seconds", "60")
+		_, _ = w.Write([]byte(`{"region":"eu-west-1"}`))
+	}))
+	t.Cleanup(metadata.Close)
+	t.Setenv("AWS_DEFAULTS_MODE", "auto")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "false")
+	t.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", metadata.URL)
+
+	assert.Equal(t, "key", fetchSecretWithin(400*time.Millisecond, testSecretName))
+}
