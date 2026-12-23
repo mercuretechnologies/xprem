@@ -167,6 +167,13 @@ export const ENV_SECTIONS: EnvSection[] = [
         comment: 'Service account with Storage Admin on the bucket; also signs delivery URLs.',
       },
       {
+        name: 'GOOGLE_APPLICATION_CREDENTIALS_B64',
+        applies: c => c.storage !== 'gcs',
+        required: false,
+        value: () => '<base64 service-account.json>',
+        comment: 'Only for apps whose signing keys are in Google Secret Manager.',
+      },
+      {
         name: 'AZURE_BLOB_CONTAINER_NAME',
         applies: c => c.storage === 'azure',
         required: true,
@@ -456,6 +463,15 @@ const PLACEHOLDER_PATTERN = /<[^>]+>/;
 
 export function isPlaceholder(value: string): boolean {
   return PLACEHOLDER_PATTERN.test(value);
+}
+
+/**
+ * The distinct placeholders a generated file still needs. Commented lines are
+ * left out: they hold instructions and optional vars.
+ */
+export function placeholdersToFill(content: string): string[] {
+  const activeLines = content.split('\n').filter(line => !line.trimStart().startsWith('#'));
+  return [...new Set(activeLines.join('\n').match(/<[^>\n]+>/g) ?? [])];
 }
 
 /** Renders the .env.xprem content for the wizard's choices. */

@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,4 +62,78 @@ func TestAccessSecretVersionReturnsAPIErrors(t *testing.T) {
 
 	_, err := accessSecretVersion(context.Background(), service, testVersionName)
 	assert.ErrorContains(t, err, "Permission denied")
+}
+
+func useFakeSecretManager(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	initSecretManager.Do(func() {})
+	secretManagerService, secretManagerErr = newFakeSecretManager(t, handler), nil
+	secretCache.Clear()
+}
+
+func writeSecretPayload(w http.ResponseWriter, value string) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"payload": map[string]string{"data": base64.StdEncoding.EncodeToString([]byte(value))},
+	})
+}
+
+func TestFetchSecretDoesNotWaitForAnotherVersion(t *testing.T) {
+	const slowVersion = "projects/p/secrets/slow/versions/1"
+	const fastVersion = "projects/p/secrets/fast/versions/1"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	useFakeSecretManager(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/secrets/slow/") {
+			close(started)
+			<-release
+		}
+		writeSecretPayload(w, "key")
+	})
+
+	slowDone := make(chan string, 1)
+	go func() { slowDone <- FetchSecret(slowVersion) }()
+	<-started
+
+	fastDone := make(chan string, 1)
+	go func() { fastDone <- FetchSecret(fastVersion) }()
+	select {
+	case value := <-fastDone:
+		assert.Equal(t, "key", value)
+	case <-time.After(5 * time.Second):
+		t.Error("a read of another version waited for the slow one")
+	}
+
+	close(release)
+	assert.Equal(t, "key", <-slowDone)
+}
+
+func TestFetchSecretSharesOneReadPerVersion(t *testing.T) {
+	var reads atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	useFakeSecretManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		if reads.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		writeSecretPayload(w, "key")
+	})
+
+	var wg sync.WaitGroup
+	values := make([]string, 5)
+	for i := range values {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			values[i] = FetchSecret(testVersionName)
+		}()
+	}
+	<-started
+	close(release)
+	wg.Wait()
+
+	assert.EqualValues(t, 1, reads.Load())
+	for _, value := range values {
+		assert.Equal(t, "key", value)
+	}
 }
