@@ -137,29 +137,25 @@ func requestedBranch(r *http.Request) string {
 	return branchName
 }
 
-// Expo sends a structured dictionary. Older clients just asked for a
-// signature ("true" or "sig") and always received the original key.
-func requestedSigningKey(header []string) (string, error) {
+// Expo sends a structured dictionary naming the key it expects. Any other
+// value asking for a signature ("true", "1", a keyid that is not a string)
+// gets the original key, as every non-empty value did before keys could
+// rotate: refusing it would take updates away from a client whose only fault
+// is the syntax of its header.
+func requestedSigningKey(header []string) string {
 	if len(header) == 0 || (len(header) == 1 && header[0] == "") {
-		return "", nil
-	}
-	if len(header) == 1 && header[0] == "?1" {
-		return config.MainSigningKeyID, nil
+		return ""
 	}
 	dict, err := httpsfv.UnmarshalDictionary(header)
 	if err != nil {
-		return "", errors.New("invalid expo-expect-signature dictionary")
+		return config.MainSigningKeyID
 	}
-	member, found := dict.Get("keyid")
-	if !found {
-		return config.MainSigningKeyID, nil
+	member, _ := dict.Get("keyid")
+	item, _ := member.(httpsfv.Item)
+	if id, ok := item.Value.(string); ok && id != "" {
+		return id
 	}
-	item, ok := member.(httpsfv.Item)
-	id, isString := item.Value.(string)
-	if !ok || !isString || id == "" {
-		return "", errors.New("expo-expect-signature keyid must be a non-empty string")
-	}
-	return id, nil
+	return config.MainSigningKeyID
 }
 
 func manifestParams(r *http.Request, requestID string) (services.ManifestRequestParams, error) {
@@ -194,10 +190,6 @@ func manifestParams(r *http.Request, requestID string) (services.ManifestRequest
 	if runtimeVersion == "" {
 		return services.ManifestRequestParams{}, errors.New("No runtime version provided")
 	}
-	keyID, err := requestedSigningKey(r.Header.Values("expo-expect-signature"))
-	if err != nil {
-		return services.ManifestRequestParams{}, err
-	}
 
 	return services.ManifestRequestParams{
 		RequestID:             requestID,
@@ -211,7 +203,7 @@ func manifestParams(r *http.Request, requestID string) (services.ManifestRequest
 		ClientID:              r.Header.Get("EAS-Client-ID"),
 		CurrentUpdateID:       r.Header.Get("expo-current-update-id"),
 		EmbeddedUpdateID:      r.Header.Get("expo-embedded-update-id"),
-		SigningKeyID:          keyID,
+		SigningKeyID:          requestedSigningKey(r.Header.Values("expo-expect-signature")),
 		ExpoFatalError:        r.Header.Get("expo-fatal-error"),
 		RecentFailedUpdateIDs: r.Header.Get("Expo-Recent-Failed-Update-Ids"),
 	}, nil

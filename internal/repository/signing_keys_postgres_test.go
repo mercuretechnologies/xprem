@@ -96,6 +96,7 @@ func TestSigningCertificateRotation(t *testing.T) {
 
 	main := certificate("")
 	directive := verify("true", "main", main) // Warm the config and signature caches.
+	require.Equal(t, directive, verify("1", "main", main))
 	app, err := apps.GetAppByID(ctx, id)
 	require.NoError(t, err)
 	nextID, err := service.GenerateSigningKey(ctx, app)
@@ -129,6 +130,7 @@ func TestSigningCertificateRotation(t *testing.T) {
 	require.Empty(t, service.PresentApp(ctx, app).AdditionalSigningKeys)
 	require.NoError(t, service.RetireSigningKey(ctx, app, "main"))
 	require.Equal(t, http.StatusNotAcceptable, poll("true").Code)
+	require.Equal(t, http.StatusNotAcceptable, poll(`sig, keyid="main"`).Code)
 	_, err = service.RetrieveAppCertificate(ctx, id, "")
 	require.ErrorIs(t, err, keyStore.ErrUnknownSigningKey)
 	require.Equal(t, manifest, verify(nextHeader, nextID, next))

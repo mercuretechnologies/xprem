@@ -103,20 +103,24 @@ func TestManifestSigningKeyNegotiation(t *testing.T) {
 		{[]string{"sig"}, "main"},
 		{[]string{`sig, keyid="main", alg="rsa-v1_5-sha256"`}, "main"},
 		{[]string{`sig, example="a, b"`, `keyid="next"`}, "next"},
+		// Not a dictionary, or one with no usable keyid: still a request for a
+		// signature, answered with the original key.
+		{[]string{"1"}, "main"},
+		{[]string{"?1"}, "main"},
+		{[]string{"?0"}, "main"},
+		{[]string{"Sig"}, "main"},
+		{[]string{`keyid="broken`}, "main"},
+		{[]string{`sig, keyid=""`}, "main"},
+		{[]string{`sig, keyid`}, "main"},
+		{[]string{`sig, keyid=next`}, "main"},
 	} {
 		r := validManifestRequest("/manifest")
 		for _, line := range tc.header {
 			r.Header.Add("expo-expect-signature", line)
 		}
 		params, err := manifestParams(r, "req")
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, params.SigningKeyID)
-	}
-	for _, header := range []string{`sig, keyid=""`, `sig, keyid`, `keyid="broken`} {
-		r := validManifestRequest("/manifest")
-		r.Header.Set("expo-expect-signature", header)
-		_, err := manifestParams(r, "req")
-		assert.Error(t, err)
+		require.NoError(t, err, tc.header)
+		assert.Equal(t, tc.want, params.SigningKeyID, tc.header)
 	}
 }
 
