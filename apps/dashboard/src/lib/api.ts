@@ -1661,10 +1661,12 @@ export class ApiClient {
     });
   }
 
-  // The one route that answers something other than JSON.
+  // The one route that answers something other than JSON. The key ID is part
+  // of the path: during an upgrade, a server that predates rotation answers 404
+  // here, where it would ignore a parameter and return the main certificate.
   public async downloadAppCertificate(appId: string, keyId: string): Promise<string> {
     return this.request<string>(
-      `/api/apps/${encodeURIComponent(appId)}/certificate?keyid=${encodeURIComponent(keyId)}`,
+      `/api/apps/${encodeURIComponent(appId)}/signing-keys/${encodeURIComponent(keyId)}/certificate`,
       { method: 'GET' },
       'text'
     );

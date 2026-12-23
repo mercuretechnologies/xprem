@@ -42,6 +42,12 @@ func registerAppRoutes(
 		NeedsPermission(rbac.PermCertificateManage, rbac.FallbackAdminOnly))
 	app.route(http.MethodDelete, "/signing-keys/{KEY_ID}", container.AppHandler.RetireSigningKeyHandler,
 		NeedsPermission(rbac.PermCertificateManage, rbac.FallbackAdminOnly))
+	// A path of its own, not a parameter of /certificate: a replica that
+	// predates rotation would ignore the parameter and answer with the main
+	// certificate, which the caller would then embed under another key ID.
+	// Here it answers 404.
+	app.route(http.MethodGet, "/signing-keys/{KEY_ID}/certificate", container.AppHandler.DownloadAppCertificateHandler,
+		NeedsPermission(rbac.PermCertificateRead, rbac.FallbackAdminOnly))
 
 	app.route(http.MethodGet, "/branches", container.BranchHandler.GetBranchesHandler,
 		AnyViewer())

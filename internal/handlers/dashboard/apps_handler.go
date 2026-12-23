@@ -257,7 +257,9 @@ func (h *AppHandler) DownloadAppCertificateHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app, r.URL.Query().Get("keyid"))
+	// The key comes from the path, and /certificate carries none: it has only
+	// ever served the main certificate.
+	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app, mux.Vars(r)["KEY_ID"])
 	if err != nil {
 		renderSigningKeyError(w, err)
 		return

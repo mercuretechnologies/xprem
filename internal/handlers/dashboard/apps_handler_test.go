@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +12,11 @@ import (
 	"xprem/config"
 	cache2 "xprem/internal/cache"
 	"xprem/internal/dashboard"
+	"xprem/internal/keyStore"
 	"xprem/internal/repository"
 	"xprem/internal/services"
 
+	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 )
 
@@ -157,4 +160,37 @@ func TestUpdateAppGitURLHandlerRejectsInvalidOrMissingGitURL(t *testing.T) {
 	}
 	require.Equal(t, "Mobile", repo.app.Name)
 	require.Empty(t, repo.app.GitURL)
+}
+
+// The key a certificate download answers for comes from the path alone. A
+// parameter of /certificate selects nothing, exactly as on a server that
+// predates rotation: a caller must never be handed one certificate while
+// believing it asked for another.
+func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	next, err := keyStore.SealSigningKey("app-1", "next", "NEXT CERTIFICATE", "NEXT PRIVATE KEY")
+	require.NoError(t, err)
+	// main is retired, so /certificate has nothing to answer with.
+	app := config.AppConfig{
+		Id:                    "app-1",
+		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase},
+		AdditionalSigningKeys: config.SigningKeys{"next": next},
+	}
+	handler := NewAppHandler(services.NewAppService(&mutableAppRepo{app: app}), nil)
+	router := mux.NewRouter()
+	router.HandleFunc("/certificate", handler.DownloadAppCertificateHandler)
+	router.HandleFunc("/signing-keys/{KEY_ID}/certificate", handler.DownloadAppCertificateHandler)
+	download := func(target string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		router.ServeHTTP(recorder, request.WithContext(services.WithApp(request.Context(), app)))
+		return recorder
+	}
+
+	recorder := download("/signing-keys/next/certificate")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Equal(t, "NEXT CERTIFICATE", recorder.Body.String())
+
+	require.Equal(t, http.StatusNotFound, download("/signing-keys/unknown/certificate").Code)
+	require.Equal(t, http.StatusNotFound, download("/certificate?keyid=next").Code)
 }
