@@ -11,6 +11,7 @@ import (
 
 	"xprem/config"
 	cache2 "xprem/internal/cache"
+	"xprem/internal/crypto"
 	"xprem/internal/dashboard"
 	"xprem/internal/keyStore"
 	"xprem/internal/repository"
@@ -167,13 +168,19 @@ func TestUpdateAppGitURLHandlerRejectsInvalidOrMissingGitURL(t *testing.T) {
 // predates rotation: a caller must never be handed one certificate while
 // believing it asked for another.
 func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
-	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	master := make([]byte, 32)
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(master))
+	public, private, err := crypto.GenerateRSAKeyPair()
+	require.NoError(t, err)
+	sealedPublic, err := crypto.SealAESGCM([]byte(public), master, keyStore.AppKeyAAD("app-1", true))
+	require.NoError(t, err)
+	sealedPrivate, err := crypto.SealAESGCM([]byte(private), master, keyStore.AppKeyAAD("app-1", false))
+	require.NoError(t, err)
 	next, err := keyStore.SealSigningKey("app-1", "next", "NEXT CERTIFICATE", "NEXT PRIVATE KEY")
 	require.NoError(t, err)
-	// main is retired, so /certificate has nothing to answer with.
 	app := config.AppConfig{
 		Id:                    "app-1",
-		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase},
+		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: sealedPublic, SealedPrivateKey: sealedPrivate},
 		AdditionalSigningKeys: config.SigningKeys{"next": next},
 	}
 	handler := NewAppHandler(services.NewAppService(&mutableAppRepo{app: app}), nil)
@@ -190,7 +197,12 @@ func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
 	recorder := download("/signing-keys/next/certificate")
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	require.Equal(t, "NEXT CERTIFICATE", recorder.Body.String())
-
 	require.Equal(t, http.StatusNotFound, download("/signing-keys/unknown/certificate").Code)
-	require.Equal(t, http.StatusNotFound, download("/certificate?keyid=next").Code)
+
+	main := download("/certificate")
+	require.Equal(t, http.StatusOK, main.Code, main.Body.String())
+	require.Contains(t, main.Body.String(), "BEGIN CERTIFICATE")
+	recorder = download("/certificate?keyid=next")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Equal(t, main.Body.String(), recorder.Body.String())
 }
