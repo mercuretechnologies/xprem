@@ -1,3 +1,4 @@
+import { ExpoConfig } from '@expo/config';
 import { Command } from '@oclif/core';
 import fs from 'fs-extra';
 import path from 'path';
@@ -12,6 +13,21 @@ import { ora } from '../lib/ora';
 import { isExpoInstalled } from '../lib/package';
 import { confirmAsync, promptAsync } from '../lib/prompts';
 import { ensurePrivateKeyIgnored, isValidUpdateUrl } from '../lib/utils';
+
+// A certificate does not carry its key ID, and a build that asks for another
+// key never accepts an update. The dashboard names the file it downloads
+// certificate-<key ID>.pem, and the certificate already configured keeps its
+// ID; anything else is the original key.
+function initialCodeSigningKeyId(config: ExpoConfig, certificatePath: string): string {
+  const fromFileName = /(?:^|[\\/])certificate-([\w-]+)\.pem$/.exec(certificatePath)?.[1];
+  if (fromFileName) {
+    return fromFileName;
+  }
+  if (config.updates?.codeSigningCertificate === certificatePath) {
+    return config.updates.codeSigningMetadata?.keyid ?? 'main';
+  }
+  return 'main';
+}
 
 export default class Init extends Command {
   static override args = {};
@@ -101,13 +117,22 @@ export default class Init extends Command {
         }
       },
     });
+    const { codeSigningKeyId } = await promptAsync({
+      message:
+        'Enter the key ID of this certificate: main, or the ID the dashboard shows for a rotated key.\n' +
+        '  A build that asks for another key ID never accepts an update.',
+      name: 'codeSigningKeyId',
+      type: 'text',
+      initial: initialCodeSigningKeyId(config, codeSigningCertificatePath),
+      // Also what keeps the ID from breaking out of the expression below.
+      validate: v => /^[\w-]+$/.test(v),
+    });
     // The code signing fields are guarded so the dev server can run without the
     // private key: DISABLE_CODE_SIGNING=true expo start --dev-client. The strings
     // are emitted as raw expressions by createOrModifyExpoConfigAsync.
     const newUpdateConfig = {
       url: manifestEndpoint,
-      codeSigningMetadata:
-        "process.env.DISABLE_CODE_SIGNING ? undefined : { keyid: 'main', alg: 'rsa-v1_5-sha256' }",
+      codeSigningMetadata: `process.env.DISABLE_CODE_SIGNING ? undefined : { keyid: '${codeSigningKeyId}', alg: 'rsa-v1_5-sha256' }`,
       codeSigningCertificate: `process.env.DISABLE_CODE_SIGNING ? undefined : '${codeSigningCertificatePath
         .replace(/\\/g, '\\\\')
         .replace(/'/g, "\\'")}'`,
