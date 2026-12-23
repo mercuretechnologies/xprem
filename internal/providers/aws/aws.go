@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -62,13 +63,17 @@ func applyS3ClientOptions(o *s3.Options) {
 }
 
 // Process-local only: secret values must never reach the shared cache. The
-// TTL bounds how long a rotated secret keeps being served.
+// TTL bounds how long a rotated secret keeps being served, except while its
+// reads time out.
 var (
 	secretCache  sync.Map
 	secretFlight singleflight.Group
 )
 
 const secretCacheTTL = 5 * time.Minute
+
+// A variable so that tests can shorten it.
+var secretAccessTimeout = 10 * time.Second
 
 type cachedSecret struct {
 	value     string
@@ -102,16 +107,27 @@ func readSecret(secretName string) string {
 		return value
 	}
 
-	cfg, err := awsconfig.LoadDefaultConfig(context.TODO())
+	// Bounded: every caller of this secret waits on this one read.
+	ctx, cancel := context.WithTimeout(context.Background(), secretAccessTimeout)
+	defer cancel()
+
+	cfg, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
 		log.Fatalf("Failed to load AWS configuration: %v", err)
 	}
 
 	client := secretsmanager.NewFromConfig(cfg)
 
-	resp, err := client.GetSecretValue(context.TODO(), &secretsmanager.GetSecretValueInput{
+	resp, err := client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: awssdk.String(secretName),
 	})
+	if errors.Is(err, context.DeadlineExceeded) {
+		// A slow read is not worth exiting for. The last value read keeps being
+		// served, "" when there is none, and the next call reads again.
+		lastValue, _ := cachedSecretValue(secretName)
+		log.Printf("Timed out after %s reading secret %s", secretAccessTimeout, secretName)
+		return lastValue
+	}
 	if err != nil {
 		log.Fatalf("Failed to retrieve secret %s: %v", secretName, err)
 	}
