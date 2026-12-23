@@ -68,7 +68,9 @@ Most providers are already supported. If yours is missing, feel free to open an 
 2. Download its certificate and set `updates.codeSigningCertificate` to the PEM file in your app. Set `updates.codeSigningMetadata.keyid` to the new key ID and keep `alg` set to `rsa-v1_5-sha256`.
 3. Ship a new native build before the old certificate expires. Expo recommends setting a new `runtimeVersion` when you change certificates. [Expo key rotation guide](https://docs.expo.dev/eas-update/code-signing/#key-rotation)
 4. Keep both keys active while you support both builds. xprem uses the key ID requested by each build to sign its manifest and directives. Older builds that request a signature without a key ID use `main`.
-5. Select **Retire** when builds using the old certificate can stop receiving updates. On deployments with per-replica caches, signing-key changes can take up to 10 seconds to reach every replica.
+5. Select **Retire** when builds using the old certificate can stop receiving updates. A signing-key change can take up to 10 seconds to reach every replica.
+
+Upgrade every replica before you generate a key, and do not roll back to a release without signing-key rotation once a build ships with a rotated certificate. Such a release only signs with `main`, so that build would stop accepting updates until you upgrade again.
 
 ## Deployment
 
