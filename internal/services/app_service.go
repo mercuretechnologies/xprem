@@ -12,6 +12,7 @@ import (
 	"xprem/internal/helpers"
 	"xprem/internal/keyStore"
 	"xprem/internal/providers/expo"
+	"xprem/internal/providers/gcp"
 	"xprem/internal/repository"
 	"xprem/internal/validation"
 
@@ -140,6 +141,10 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PrivateSecretVersionName)
 		}
 		if err := checkSecretKeyPair(keysConfig, publicKey, privateKey); err != nil {
+			// Reads are cached: without this, a retry made right after the
+			// secrets are corrected would check these same values again.
+			gcp.ForgetSecret(keysConfig.PublicSecretVersionName)
+			gcp.ForgetSecret(keysConfig.PrivateSecretVersionName)
 			return "", err
 		}
 		params.GcpSecretVersionNamePublic = &keysConfig.PublicSecretVersionName

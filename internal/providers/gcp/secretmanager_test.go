@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -58,4 +59,30 @@ func TestAccessSecretVersionReturnsAPIErrors(t *testing.T) {
 
 	_, err := accessSecretVersion(context.Background(), service, testVersionName)
 	assert.ErrorContains(t, err, "Permission denied")
+}
+
+func TestForgetSecretMakesTheNextFetchReadAgain(t *testing.T) {
+	const versionName = "projects/p/secrets/xprem-public/versions/latest"
+	current := "first version"
+	service := newFakeSecretManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"payload": map[string]string{"data": base64.StdEncoding.EncodeToString([]byte(current))},
+		})
+	})
+	initSecretManager.Do(func() {})
+	secretManagerService, secretManagerErr = service, nil
+	t.Cleanup(func() {
+		secretCache.Delete(versionName)
+		secretManagerService, secretManagerErr = nil, nil
+		initSecretManager = sync.Once{}
+	})
+
+	require.Equal(t, "first version", FetchSecret(versionName))
+
+	// "latest" now points at a new version, but the read is still cached.
+	current = "second version"
+	require.Equal(t, "first version", FetchSecret(versionName))
+
+	ForgetSecret(versionName)
+	assert.Equal(t, "second version", FetchSecret(versionName))
 }
