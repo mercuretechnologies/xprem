@@ -465,6 +465,15 @@ export function isPlaceholder(value: string): boolean {
   return PLACEHOLDER_PATTERN.test(value);
 }
 
+/**
+ * The distinct placeholders a generated file still needs. Commented lines are
+ * left out: they hold instructions and optional vars.
+ */
+export function placeholdersToFill(content: string): string[] {
+  const activeLines = content.split('\n').filter(line => !line.trimStart().startsWith('#'));
+  return [...new Set(activeLines.join('\n').match(/<[^>\n]+>/g) ?? [])];
+}
+
 /** Renders the .env.xprem content for the wizard's choices. */
 export function renderEnvFile(choices: ServerChoices): string {
   const lines: string[] = [

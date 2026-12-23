@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ServerChoices } from '../choices';
-import { inferChoicesFromEnv, parseEnvFile, renderEnvFile, validateEnvMap } from '../envCatalog';
+import {
+  inferChoicesFromEnv,
+  parseEnvFile,
+  placeholdersToFill,
+  renderEnvFile,
+  validateEnvMap,
+} from '../envCatalog';
 import {
   extractSecretEnv,
   parseYamlFile,
@@ -116,6 +122,29 @@ describe('renderEnvFile', () => {
     expect(content).toContain('AWS_S3_FORCE_PATH_STYLE=true');
     expect(content).toContain('AWS_ACCESS_KEY_ID=');
     expect(content).toContain('DISABLE_S3_DIRECT_CDN=true');
+  });
+});
+
+describe('placeholdersToFill', () => {
+  it('counts the Google credentials only where the storage requires them', () => {
+    expect(renderEnvFile(baseChoices)).toContain(
+      '# GOOGLE_APPLICATION_CREDENTIALS_B64=<base64 service-account.json>'
+    );
+    expect(placeholdersToFill(renderEnvFile(baseChoices))).toEqual([]);
+    expect(
+      placeholdersToFill(
+        renderEnvFile({ ...baseChoices, storage: 'gcs', gcsBucketName: 'my-bucket' })
+      )
+    ).toEqual(['<base64 service-account.json>']);
+  });
+
+  it('counts a placeholder once and skips the commented lines', () => {
+    const content = renderEnvFile({ ...baseChoices, baseUrl: undefined, dbUrl: undefined });
+    expect(content).toContain('# Fill every <placeholder>');
+    expect(placeholdersToFill(content)).toEqual([
+      '<https://your-ota-domain>',
+      '<postgresql://user:password@host:5432/xprem>',
+    ]);
   });
 });
 
@@ -270,6 +299,14 @@ describe('helm values', () => {
       name: 'GOOGLE_APPLICATION_CREDENTIALS_B64',
       required: true,
     });
+  });
+
+  it('leaves the optional Google credentials out of the placeholders to fill', () => {
+    const content = renderHelmValues(helmChoices) + renderHelmSecretsValues(helmChoices);
+    expect(content).toContain(
+      '# GOOGLE_APPLICATION_CREDENTIALS_B64: "<base64 service-account.json>"'
+    );
+    expect(placeholdersToFill(content)).toEqual(['<your-redis-password>']);
   });
 
   it('routes the maxmind credentials through the secrets overlay', () => {
