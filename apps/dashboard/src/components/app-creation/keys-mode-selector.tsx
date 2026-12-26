@@ -29,7 +29,9 @@ const KEYS_MODES: { id: KeysMode; label: string; desc: string }[] = [
 
 // Same format the server checks when it creates the app.
 const GCP_SECRET_VERSION_PATTERN = String.raw`\s*projects/[a-z0-9\-]+/secrets/[A-Za-z0-9_\-]+/versions/([0-9]+|latest)\s*`;
-const GCP_SECRET_VERSION_PLACEHOLDER = 'projects/my-project/secrets/my-secret/versions/latest';
+// A numbered version on purpose: "latest" is accepted too, but it moves when a
+// version is added, and an app's signing key must not change without notice.
+const GCP_SECRET_VERSION_PLACEHOLDER = 'projects/my-project/secrets/my-secret/versions/1';
 
 type SecretFieldProps = {
   id: string;
