@@ -79,6 +79,13 @@ func FetchSecret(versionName string) string {
 	return value
 }
 
+// ForgetSecret drops a cached secret version, so the next FetchSecret reads it
+// again. For a caller that found the value unusable: a "latest" version
+// corrected since would otherwise stay hidden for secretCacheTTL.
+func ForgetSecret(versionName string) {
+	secretCache.Delete(versionName)
+}
+
 func cachedSecretValue(versionName string) (string, bool) {
 	entry, ok := secretCache.Load(versionName)
 	if !ok {

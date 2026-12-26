@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"xprem/config"
 	cache2 "xprem/internal/cache"
+	"xprem/internal/crypto"
 	"xprem/internal/dashboard"
 	"xprem/internal/handlers"
 	"xprem/internal/repository"
@@ -255,6 +256,11 @@ func (h *AppHandler) DownloadAppCertificateHandler(w http.ResponseWriter, r *htt
 
 	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app)
 	if err != nil {
+		// A "latest" secret version can move after the app was created.
+		if errors.Is(err, crypto.ErrKeyPairMismatch) {
+			handlers.RenderError(w, http.StatusConflict, "The app's public key does not match its private key, so the certificate could not verify its updates. Check the secrets the app reads its keys from.")
+			return
+		}
 		handlers.RenderError(w, http.StatusInternalServerError, "An internal error occurred while downloading the app certificate.")
 		return
 	}

@@ -186,39 +186,64 @@ func UnsealAESGCM(base64Ciphertext string, masterKey []byte, aad []byte) ([]byte
 	return plaintext, nil
 }
 
-func GenerateSelfSignedCodeSigningCertificateFromPEM(publicKeyPEM string, privateKeyPEM string, commonName string, serialNumber *big.Int, notBefore time.Time) (string, error) {
+// ErrKeyPairMismatch means a public key is not the public half of the private
+// key it was given with.
+var ErrKeyPairMismatch = errors.New("the public key does not match the private key")
+
+func ParseRSAPrivateKeyPEM(privateKeyPEM string) (*rsa.PrivateKey, error) {
 	privBlock, _ := pem.Decode([]byte(privateKeyPEM))
 	if privBlock == nil {
-		return "", errors.New("invalid private key PEM format")
+		return nil, errors.New("invalid private key PEM format")
 	}
-	var privateKey *rsa.PrivateKey
-	var err error
-	if privateKey, err = x509.ParsePKCS1PrivateKey(privBlock.Bytes); err != nil {
+	privateKey, err := x509.ParsePKCS1PrivateKey(privBlock.Bytes)
+	if err != nil {
 		parsedKey, parseErr := x509.ParsePKCS8PrivateKey(privBlock.Bytes)
 		if parseErr != nil {
-			return "", fmt.Errorf("failed to parse private key: %w", parseErr)
+			return nil, fmt.Errorf("failed to parse private key: %w", parseErr)
 		}
 		var ok bool
 		privateKey, ok = parsedKey.(*rsa.PrivateKey)
 		if !ok {
-			return "", errors.New("key is not an RSA private key")
+			return nil, errors.New("key is not an RSA private key")
 		}
 	}
+	return privateKey, nil
+}
+
+func ParseRSAPublicKeyPEM(publicKeyPEM string) (*rsa.PublicKey, error) {
 	pubBlock, _ := pem.Decode([]byte(publicKeyPEM))
 	if pubBlock == nil {
-		return "", errors.New("invalid public key PEM format")
+		return nil, errors.New("invalid public key PEM format")
 	}
-	var publicKey *rsa.PublicKey
-	if publicKey, err = x509.ParsePKCS1PublicKey(pubBlock.Bytes); err != nil {
+	publicKey, err := x509.ParsePKCS1PublicKey(pubBlock.Bytes)
+	if err != nil {
 		parsedPub, parseErr := x509.ParsePKIXPublicKey(pubBlock.Bytes)
 		if parseErr != nil {
-			return "", fmt.Errorf("failed to parse public key: %w", parseErr)
+			return nil, fmt.Errorf("failed to parse public key: %w", parseErr)
 		}
 		var ok bool
 		publicKey, ok = parsedPub.(*rsa.PublicKey)
 		if !ok {
-			return "", errors.New("key is not an RSA public key")
+			return nil, errors.New("key is not an RSA public key")
 		}
+	}
+	return publicKey, nil
+}
+
+// GenerateSelfSignedCodeSigningCertificateFromPEM refuses a public key that
+// does not match the private key: x509.CreateCertificate would sign it anyway,
+// and the certificate could not verify anything the private key signs.
+func GenerateSelfSignedCodeSigningCertificateFromPEM(publicKeyPEM string, privateKeyPEM string, commonName string, serialNumber *big.Int, notBefore time.Time) (string, error) {
+	privateKey, err := ParseRSAPrivateKeyPEM(privateKeyPEM)
+	if err != nil {
+		return "", err
+	}
+	publicKey, err := ParseRSAPublicKeyPEM(publicKeyPEM)
+	if err != nil {
+		return "", err
+	}
+	if !privateKey.PublicKey.Equal(publicKey) {
+		return "", ErrKeyPairMismatch
 	}
 	notAfter := notBefore.AddDate(10, 0, 0) // Exactly 10 years from app creation date
 	return generateSelfSignedCodeSigningCertificate(publicKey, privateKey, commonName, serialNumber, notBefore, notAfter)

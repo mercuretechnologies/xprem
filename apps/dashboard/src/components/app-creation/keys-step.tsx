@@ -14,15 +14,7 @@ export const KeysStep = ({ creation }: { creation: AppCreation }) => (
         {creation.selectedExpoApp?.id}
       </p>
     </div>
-    <KeysModeSelector
-      keysMode={creation.keysMode}
-      setKeysMode={creation.setKeysMode}
-      publicSecretId={creation.publicSecretId}
-      setPublicSecretId={creation.setPublicSecretId}
-      privateSecretId={creation.privateSecretId}
-      setPrivateSecretId={creation.setPrivateSecretId}
-      disabled={creation.isLoadingPlan}
-    />
+    <KeysModeSelector creation={creation} disabled={creation.isLoadingPlan} />
     <div className="space-y-2">
       <SelectableCard
         control="checkbox"
