@@ -277,9 +277,9 @@ func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params Pr
 			log.Printf("[RequestID: %s] Invalid expoConfig.json, deleting folder...", params.RequestID)
 			if err := s.updateStore.Delete(ctx, params.AppID, params.BranchName, params.RuntimeVersion, params.UpdateID); err != nil {
 				log.Printf("[RequestID: %s] Error deleting update folder: %v", params.RequestID, err)
-				return "", err
+			} else {
+				log.Printf("[RequestID: %s] Invalid expoConfig.json, folder deleted", params.RequestID)
 			}
-			log.Printf("[RequestID: %s] Invalid expoConfig.json, folder deleted", params.RequestID)
 			return "", fmt.Errorf("%w: %s", ErrInvalidUpdate, errorVerify)
 		}
 		if errors.Is(errorVerify, update2.ErrExpoConfigUnreadable) || errors.Is(errorVerify, update2.ErrBlobVerificationUnavailable) || errors.Is(errorVerify, ErrSourcemapVerificationUnavailable) {
@@ -292,9 +292,9 @@ func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params Pr
 		err := s.updateStore.Delete(ctx, params.AppID, params.BranchName, params.RuntimeVersion, params.UpdateID)
 		if err != nil {
 			log.Printf("[RequestID: %s] Error deleting update folder: %v", params.RequestID, err)
-			return "", err
+		} else {
+			log.Printf("[RequestID: %s] Invalid update, folder deleted", params.RequestID)
 		}
-		log.Printf("[RequestID: %s] Invalid update, folder deleted", params.RequestID)
 		return "", fmt.Errorf("%w: %s", ErrInvalidUpdate, errorVerify)
 	}
 
