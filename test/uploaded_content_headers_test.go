@@ -13,8 +13,8 @@ import (
 
 func assertUploadedContentHeaders(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
-	assert.Equal(t, "sandbox; default-src 'none'", w.Header().Get("Content-Security-Policy"))
-	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "sandbox; default-src 'none'", w.Result().Header.Get("Content-Security-Policy"))
+	assert.Equal(t, "nosniff", w.Result().Header.Get("X-Content-Type-Options"))
 }
 
 func TestAssetResponsesCarryUploadedContentHeaders(t *testing.T) {

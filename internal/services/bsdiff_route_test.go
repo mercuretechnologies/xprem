@@ -37,6 +37,6 @@ func TestAssetRouteServesThePatchWithUploadedContentHeaders(t *testing.T) {
 	assert.Equal(t, "application/octet-stream", w.Header().Get("Content-Type"))
 	assert.Empty(t, w.Header().Get("Content-Encoding"))
 	assert.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
-	assert.Equal(t, "sandbox; default-src 'none'", w.Header().Get("Content-Security-Policy"))
-	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "sandbox; default-src 'none'", w.Result().Header.Get("Content-Security-Policy"))
+	assert.Equal(t, "nosniff", w.Result().Header.Get("X-Content-Type-Options"))
 }
