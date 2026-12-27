@@ -13,6 +13,7 @@ import (
 )
 
 func (h *ExpoProtocolHandler) HandleAssets(w http.ResponseWriter, r *http.Request) {
+	SetUploadedContentHeaders(w)
 	requestID := uuid.New().String()
 
 	appId := resolveAppID(r)

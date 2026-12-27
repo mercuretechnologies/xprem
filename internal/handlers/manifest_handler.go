@@ -202,6 +202,7 @@ func writeServerDefinedHeaders(w http.ResponseWriter, dictionary *services.Heade
 }
 
 func (h *ExpoProtocolHandler) HandleManifest(w http.ResponseWriter, r *http.Request) {
+	SetUploadedContentHeaders(w)
 	requestID := uuid.New().String()
 
 	params, err := manifestParams(r, requestID)
