@@ -6,12 +6,45 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"xprem/config"
 )
 
+var clientIPHeaders = map[string]bool{
+	"ali-cdn-real-ip":           true,
+	"cf-connecting-ip":          true,
+	"cf-connecting-ipv6":        true,
+	"cf-pseudo-ipv4":            true,
+	"client-ip":                 true,
+	"cloudfront-viewer-address": true,
+	"do-connecting-ip":          true,
+	"fastly-client-ip":          true,
+	"fly-client-ip":             true,
+	"forwarded":                 true,
+	"forwarded-for":             true,
+	"incap-client-ip":           true,
+	"true-client-ip":            true,
+	"x-appengine-user-ip":       true,
+	"x-azure-clientip":          true,
+	"x-azure-socketip":          true,
+	"x-client-ip":               true,
+	"x-cluster-client-ip":       true,
+	"x-envoy-external-address":  true,
+	"x-forwarded":               true,
+	"x-forwarded-for":           true,
+	"x-nf-client-connection-ip": true,
+	"x-original-forwarded-for":  true,
+	"x-real-ip":                 true,
+	"x-sucuri-clientip":         true,
+	"x-vercel-forwarded-for":    true,
+}
+
 func redactHeaders(headers http.Header) http.Header {
+	hideClientIP := config.HideIPAddressInLogs()
 	redactedHeaders := make(http.Header)
 	for key, values := range headers {
 		if strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "X-Expo-Access-Token") || strings.EqualFold(key, "local-upload-token") {
+			redactedHeaders[key] = []string{"REDACTED"}
+		} else if hideClientIP && clientIPHeaders[strings.ToLower(key)] {
 			redactedHeaders[key] = []string{"REDACTED"}
 		} else {
 			redactedHeaders[key] = values
