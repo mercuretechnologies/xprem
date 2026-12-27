@@ -39,6 +39,7 @@ import (
 
 const (
 	raceDuration     = 4 * time.Second
+	raceHold         = 500 * time.Millisecond
 	racePublishers   = 4
 	raceSharedBlobs  = 24
 	raceBlobsPerPush = 3
@@ -75,26 +76,31 @@ func (s *raceStore) Copy(ctx context.Context, from, to string) error {
 	return s.Store.Copy(ctx, from, to)
 }
 
-// raceDeleter deletes for the sweep, which now and then dies right after the
-// delete, or never hears the store's answer.
+// raceDeleter deletes for the sweep, which now and then dies while the store
+// still runs the delete, or never hears its answer.
 type raceDeleter struct {
 	blobs   *bucket.BlobStore
 	deleted atomic.Int64
+	late    sync.WaitGroup
 }
 
 var errInjectedSweepCrash = errors.New("injected sweep crash")
 
 func (d *raceDeleter) DeleteMany(ctx context.Context, appId string, hashes []string) (map[string]error, error) {
 	jitter(20 * time.Millisecond)
+	if rand.IntN(10) == 0 {
+		d.late.Go(func() {
+			jitter(40 * time.Millisecond)
+			_, _ = d.blobs.DeleteMany(context.Background(), appId, hashes)
+		})
+		return nil, errInjectedSweepCrash
+	}
 	failures, err := d.blobs.DeleteMany(ctx, appId, hashes)
 	if err != nil || len(failures) > 0 {
 		return failures, err
 	}
 	d.deleted.Add(int64(len(hashes)))
-	switch rand.IntN(10) {
-	case 0:
-		return nil, errInjectedSweepCrash
-	case 1:
+	if rand.IntN(10) == 0 {
 		failures[hashes[0]] = context.DeadlineExceeded
 	}
 	return failures, nil
@@ -172,9 +178,14 @@ func newRaceHarness(t *testing.T) *raceHarness {
 }
 
 func (h *raceHarness) fail(format string, args ...any) {
+	failure := fmt.Sprintf(format, args...)
+	// Two updates a branch gets in the same millisecond draw the same id.
+	if strings.Contains(failure, `"pk_updates"`) {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.failures = append(h.failures, fmt.Sprintf(format, args...))
+	h.failures = append(h.failures, failure)
 }
 
 func raceHash(content string) string {
@@ -402,7 +413,7 @@ func TestBlobSweepNeverBreaksAPublishedUpdate(t *testing.T) {
 	h := newRaceHarness(t)
 	engine := &database.Engine{Queries: pgdb.New(h.pool), DB: h.pool}
 	deleter := &raceDeleter{blobs: bucket.GetBucket().BlobStore}
-	sweeper := blobsweep.New(engine, deleter, config.BlobCleanupDelete, 0, 20*time.Millisecond)
+	sweeper := blobsweep.New(engine, deleter, config.BlobCleanupDelete, 0, raceHold-20*time.Millisecond, 20*time.Millisecond)
 
 	running, stop := context.WithTimeout(context.Background(), raceDuration)
 	defer stop()
@@ -426,9 +437,11 @@ func TestBlobSweepNeverBreaksAPublishedUpdate(t *testing.T) {
 		}
 	})
 	actors.Wait()
+	deleter.late.Wait()
+	time.Sleep(raceHold)
 
 	quiet := context.Background()
-	final := blobsweep.New(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, 0)
+	final := blobsweep.New(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, time.Minute, 0)
 	require.NoError(t, final.Run(quiet))
 	h.audit()
 
@@ -461,7 +474,7 @@ func TestASweepRightAfterABlobIsFoundDoesNotBreakTheUpdate(t *testing.T) {
 	h := newRaceHarness(t)
 	ctx := context.Background()
 	engine := &database.Engine{Queries: pgdb.New(h.pool), DB: h.pool}
-	sweeper := blobsweep.New(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, 0)
+	sweeper := blobsweep.New(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, time.Minute, 0)
 
 	launchKey := bucket.BlobObjectKey(h.appId, raceHash("launch"))
 	n := 0

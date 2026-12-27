@@ -302,9 +302,10 @@ type SsoIdentity struct {
 }
 
 type TrackedBlob struct {
-	AppID      pgtype.UUID        `json:"app_id"`
-	Hash       string             `json:"hash"`
-	OrphanedAt pgtype.Timestamptz `json:"orphaned_at"`
+	AppID         pgtype.UUID        `json:"app_id"`
+	Hash          string             `json:"hash"`
+	OrphanedAt    pgtype.Timestamptz `json:"orphaned_at"`
+	DeletingUntil pgtype.Timestamptz `json:"deleting_until"`
 }
 
 type Update struct {

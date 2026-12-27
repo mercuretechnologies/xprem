@@ -17,7 +17,7 @@ import (
 const (
 	backfillPageSize = 200
 	sweepBatchSize   = 1000
-	deleteTimeout    = 2 * time.Minute
+	DeleteTimeout    = 2 * time.Minute
 	SettleDelay      = time.Minute
 )
 
@@ -26,15 +26,16 @@ type BlobDeleter interface {
 }
 
 type Sweeper struct {
-	engine *database.Engine
-	blobs  BlobDeleter
-	mode   string
-	grace  time.Duration
-	settle time.Duration
+	engine        *database.Engine
+	blobs         BlobDeleter
+	mode          string
+	grace         time.Duration
+	deleteTimeout time.Duration
+	settle        time.Duration
 }
 
-func New(engine *database.Engine, blobs BlobDeleter, mode string, grace, settle time.Duration) *Sweeper {
-	return &Sweeper{engine: engine, blobs: blobs, mode: mode, grace: grace, settle: settle}
+func New(engine *database.Engine, blobs BlobDeleter, mode string, grace, deleteTimeout, settle time.Duration) *Sweeper {
+	return &Sweeper{engine: engine, blobs: blobs, mode: mode, grace: grace, deleteTimeout: deleteTimeout, settle: settle}
 }
 
 func (s *Sweeper) Run(ctx context.Context) error {
@@ -112,19 +113,25 @@ func (s *Sweeper) sweepApp(ctx context.Context, appID pgtype.UUID) error {
 // sweepBatch deletes the objects while their rows are locked: a publish naming
 // one of them waits, then sees it gone.
 func (s *Sweeper) sweepBatch(ctx context.Context, appID pgtype.UUID, grace pgtype.Interval) (claimed, failed int, err error) {
+	// Runs from before the claim, whose hold must outlast every delete sent.
+	deleteCtx, cancel := context.WithTimeout(ctx, s.deleteTimeout)
+	defer cancel()
+	hold := pgtype.Interval{Microseconds: (s.deleteTimeout + s.settle).Microseconds(), Valid: true}
+	due, err := s.engine.Queries.ClaimOrphanedBlobs(ctx, pgdb.ClaimOrphanedBlobsParams{AppID: appID, Grace: grace, BatchSize: sweepBatchSize, Hold: hold})
+	if err != nil || len(due) == 0 {
+		return 0, 0, err
+	}
 	// Once objects are deleted the rows must follow, even if the job is stopped.
 	txCtx := context.WithoutCancel(ctx)
 	err = s.engine.WithTx(txCtx, func(q *pgdb.Queries) error {
 		if err := q.DisableIdleInTransactionTimeout(txCtx); err != nil {
 			return err
 		}
-		hashes, err := q.ClaimOrphanedBlobs(ctx, pgdb.ClaimOrphanedBlobsParams{AppID: appID, Grace: grace, BatchSize: sweepBatchSize})
+		hashes, err := q.LockClaimedBlobs(ctx, pgdb.LockClaimedBlobsParams{AppID: appID, Hashes: due, Grace: grace})
 		if err != nil || len(hashes) == 0 {
 			return err
 		}
-		deleteCtx, cancel := context.WithTimeout(ctx, deleteTimeout)
 		failures, err := s.blobs.DeleteMany(deleteCtx, appID.String(), hashes)
-		cancel()
 		if err != nil {
 			return err
 		}

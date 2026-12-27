@@ -185,7 +185,7 @@ func InitDependencies(ctx context.Context) (*AppContainer, func()) {
 		if err != nil {
 			log.Fatal(err)
 		}
-		blobSweeper := blobsweep.New(dbEngine, resolvedBucket.BlobStore, cleanupMode, cleanupGrace, blobsweep.SettleDelay)
+		blobSweeper := blobsweep.New(dbEngine, resolvedBucket.BlobStore, cleanupMode, cleanupGrace, blobsweep.DeleteTimeout, blobsweep.SettleDelay)
 		blobsweep.RegisterWorker(jobsClient.Workers(), blobSweeper)
 		jobsClient.AddPeriodic(blobSweeper.PeriodicJob())
 		rolloutRepo = repository.NewPostgresRolloutRepository(dbEngine)

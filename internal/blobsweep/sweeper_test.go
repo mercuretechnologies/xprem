@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"os"
 	"slices"
 	"strconv"
@@ -74,7 +75,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 }
 
 func (f *sweepFixture) sweeper(blobs BlobDeleter, mode string, grace time.Duration) *Sweeper {
-	return New(f.engine, blobs, mode, grace, 300*time.Millisecond)
+	return New(f.engine, blobs, mode, grace, time.Minute, 300*time.Millisecond)
 }
 
 func blobHash(content string) string {
@@ -254,4 +255,32 @@ func TestSweepHoldsABlobTheStoreDidNotConfirmDeleted(t *testing.T) {
 	require.NoError(t, <-swept)
 	assert.True(t, f.tracked(t, "unconfirmed"))
 	assert.False(t, f.tracked(t, "deleted"))
+}
+
+type dyingDeleter struct{}
+
+func (dyingDeleter) DeleteMany(context.Context, string, []string) (map[string]error, error) {
+	return nil, errors.New("killed")
+}
+
+func TestAPublishWaitsForTheDeletesOfASweepThatDied(t *testing.T) {
+	f := newSweepFixture(t)
+	ctx := context.Background()
+	f.publish(t, "gone", "blob")
+	reuse := f.publish(t, "other", "other-bundle")
+	require.NoError(t, f.branches.DeleteBranchByName(ctx, f.appId, "gone"))
+	sweeper := New(f.engine, dyingDeleter{}, config.BlobCleanupDelete, 0, 400*time.Millisecond, 400*time.Millisecond)
+	start := time.Now()
+	require.Error(t, sweeper.Run(ctx))
+	// A sweep that finds the blob gone must not lift the hold of the first.
+	require.NoError(t, f.sweeper(f.blobs, config.BlobCleanupDelete, 0).Run(ctx))
+
+	mapping := &types.UpdateAssetMapping{LaunchAsset: types.ShapedAsset{Hash: blobHash("blob")}}
+	require.NoError(t, f.updates.StoreUpdateAssetMapping(ctx, reuse, mapping))
+	assert.GreaterOrEqual(t, time.Since(start), 800*time.Millisecond, "a publish reached the blob while the store could still delete it")
+
+	// The hold ends with the publish: the next one does not wait.
+	start = time.Now()
+	f.publish(t, "next", "blob")
+	assert.Less(t, time.Since(start), 400*time.Millisecond)
 }

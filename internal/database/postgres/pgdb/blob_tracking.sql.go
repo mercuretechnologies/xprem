@@ -68,24 +68,33 @@ func (q *Queries) BackfillUpdateBlobs(ctx context.Context, arg BackfillUpdateBlo
 }
 
 const claimOrphanedBlobs = `-- name: ClaimOrphanedBlobs :many
-SELECT tracked.hash
-FROM tracked_blobs tracked
-WHERE tracked.app_id = $1
-  AND EXISTS (
-      SELECT 1 FROM blob_backfills done
-      WHERE done.app_id = tracked.app_id AND done.completed_at < now() - $2::interval
-  )
-  AND tracked.orphaned_at < now() - $2::interval
-  AND NOT EXISTS (
-      SELECT 1 FROM update_blobs refs
-      WHERE refs.app_id = tracked.app_id AND refs.hash = tracked.hash
-  )
-ORDER BY tracked.orphaned_at
-LIMIT $3
-FOR UPDATE OF tracked SKIP LOCKED
+WITH due AS (
+    SELECT tracked.hash
+    FROM tracked_blobs tracked
+    WHERE tracked.app_id = $2
+      AND EXISTS (
+          SELECT 1 FROM blob_backfills done
+          WHERE done.app_id = tracked.app_id AND done.completed_at < now() - $3::interval
+      )
+      AND tracked.orphaned_at < now() - $3::interval
+      AND (tracked.deleting_until IS NULL OR tracked.deleting_until < now())
+      AND NOT EXISTS (
+          SELECT 1 FROM update_blobs refs
+          WHERE refs.app_id = tracked.app_id AND refs.hash = tracked.hash
+      )
+    ORDER BY tracked.orphaned_at
+    LIMIT $4
+    FOR UPDATE OF tracked SKIP LOCKED
+)
+UPDATE tracked_blobs claimed
+SET deleting_until = clock_timestamp() + $1::interval
+FROM due
+WHERE claimed.app_id = $2 AND claimed.hash = due.hash
+RETURNING claimed.hash
 `
 
 type ClaimOrphanedBlobsParams struct {
+	Hold      pgtype.Interval `json:"hold"`
 	AppID     pgtype.UUID     `json:"app_id"`
 	Grace     pgtype.Interval `json:"grace"`
 	BatchSize int32           `json:"batch_size"`
@@ -94,8 +103,16 @@ type ClaimOrphanedBlobsParams struct {
 // Returns nothing for an app whose backfill is not complete: its references
 // are not all known yet. The grace also runs from its completion: a mark set
 // before that can be older than the deletion of the last branch using the blob.
+// Committed before the first delete is sent, so that a publish still waits for
+// the deletes of a server that died. Until then no other sweep takes the blob:
+// removing its row would lift that hold.
 func (q *Queries) ClaimOrphanedBlobs(ctx context.Context, arg ClaimOrphanedBlobsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, claimOrphanedBlobs, arg.AppID, arg.Grace, arg.BatchSize)
+	rows, err := q.db.Query(ctx, claimOrphanedBlobs,
+		arg.Hold,
+		arg.AppID,
+		arg.Grace,
+		arg.BatchSize,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -318,6 +335,46 @@ func (q *Queries) LockBranchUpdates(ctx context.Context, branchID int64) error {
 	return err
 }
 
+const lockClaimedBlobs = `-- name: LockClaimedBlobs :many
+SELECT tracked.hash
+FROM tracked_blobs tracked
+WHERE tracked.app_id = $1
+  AND tracked.hash = ANY($2::text[])
+  AND tracked.orphaned_at < now() - $3::interval
+  AND NOT EXISTS (
+      SELECT 1 FROM update_blobs refs
+      WHERE refs.app_id = tracked.app_id AND refs.hash = tracked.hash
+  )
+FOR UPDATE OF tracked SKIP LOCKED
+`
+
+type LockClaimedBlobsParams struct {
+	AppID  pgtype.UUID     `json:"app_id"`
+	Hashes []string        `json:"hashes"`
+	Grace  pgtype.Interval `json:"grace"`
+}
+
+// Checks again what may have changed since the claim was committed.
+func (q *Queries) LockClaimedBlobs(ctx context.Context, arg LockClaimedBlobsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, lockClaimedBlobs, arg.AppID, arg.Hashes, arg.Grace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		items = append(items, hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markBlobBackfillComplete = `-- name: MarkBlobBackfillComplete :exec
 INSERT INTO blob_backfills (app_id) VALUES ($1)
 ON CONFLICT (app_id) DO NOTHING
@@ -354,7 +411,7 @@ func (q *Queries) OrphanBranchBlobs(ctx context.Context, arg OrphanBranchBlobsPa
 
 const requeueOrphanedBlobs = `-- name: RequeueOrphanedBlobs :exec
 UPDATE tracked_blobs
-SET orphaned_at = now()
+SET orphaned_at = now(), deleting_until = NULL
 WHERE app_id = $1 AND hash = ANY($2::text[])
 `
 
