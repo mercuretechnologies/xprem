@@ -425,6 +425,12 @@ environment:
     enabled:
       - key: "trustProxyHeaders"
         is: "true"
+  # Set to "true" to log the headers that carry a client IP address, and any
+  # address:port, as REDACTED. The enterprise audit log still records the IP.
+  - name: "HIDE_IP_ADDRESS_IN_LOGS"
+    value: ""
+    enabled: true
+    required: false
   # Enterprise audit log. Retention defaults to 550 days server-side when
   # unset; the export interval defaults to 300 seconds (minimum 10).
   - name: "AUDIT_LOG_RETENTION_DAYS"

@@ -10,6 +10,7 @@ import (
 	"xprem/config"
 	"xprem/internal/bucketmigration"
 	"xprem/internal/metrics"
+	"xprem/internal/middleware"
 	infrastructure "xprem/internal/router"
 
 	_ "xprem/internal/bucketmigrations"
@@ -17,6 +18,9 @@ import (
 
 func init() {
 	config.LoadConfig()
+	if config.HideIPAddressInLogs() {
+		log.SetOutput(middleware.RedactPeerAddresses(log.Writer()))
+	}
 	metrics.InitMetrics()
 }
 

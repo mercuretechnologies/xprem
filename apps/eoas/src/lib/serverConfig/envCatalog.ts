@@ -423,6 +423,14 @@ export const ENV_SECTIONS: EnvSection[] = [
         comment: 'Read the client IP from X-Forwarded-For when behind a trusted proxy.',
       },
       {
+        name: 'HIDE_IP_ADDRESS_IN_LOGS',
+        applies: () => true,
+        required: false,
+        value: () => 'true',
+        comment:
+          'Log the headers that carry a client IP address, and any address:port, as REDACTED. The audit log still records the IP.',
+      },
+      {
         name: 'BUCKET_KEY_PREFIX',
         applies: () => true,
         required: false,
