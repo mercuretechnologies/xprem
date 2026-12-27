@@ -282,6 +282,38 @@ func TestAzureStorageVarsRenderUnderAzureMode(t *testing.T) {
 	}
 }
 
+func TestGoogleCredentialsRenderOutsideGCSMode(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+
+	cmd := exec.Command("helm", "template", "xprem", ".")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm template failed: %v\n%s", err, out)
+	}
+	ref, ok := deploymentEnvByName(t, out)["GOOGLE_APPLICATION_CREDENTIALS_B64"]
+	if !ok {
+		t.Fatal("expected GOOGLE_APPLICATION_CREDENTIALS_B64 to be rendered with the default storage mode")
+	}
+	if !secretKeyRefOptional(ref) {
+		t.Fatal("expected GOOGLE_APPLICATION_CREDENTIALS_B64 to be an optional secret key ref outside gcs mode")
+	}
+
+	cmd = exec.Command("helm", "template", "xprem", ".", "--set", "storageMode=gcs")
+	out, err = cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm template failed: %v\n%s", err, out)
+	}
+	ref, ok = deploymentEnvByName(t, out)["GOOGLE_APPLICATION_CREDENTIALS_B64"]
+	if !ok {
+		t.Fatal("expected GOOGLE_APPLICATION_CREDENTIALS_B64 to be rendered in gcs mode")
+	}
+	if secretKeyRefOptional(ref) {
+		t.Fatal("expected GOOGLE_APPLICATION_CREDENTIALS_B64 to be a required secret key ref in gcs mode")
+	}
+}
+
 // Liveness must stay on /hc (green during long bucket migrations) while
 // readiness moves to /ready (red until the migrations are done), otherwise
 // the orchestrator either kills migrating pods or routes traffic to them.
