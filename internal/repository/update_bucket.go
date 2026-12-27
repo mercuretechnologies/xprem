@@ -327,6 +327,14 @@ func (s *BucketUpdateRepository) StoreUpdateAssetMapping(ctx context.Context, up
 	})
 }
 
+func (s *BucketUpdateRepository) CopyUpdateAssetMapping(ctx context.Context, source, target types.Update) (bool, error) {
+	mapping, err := s.GetUpdateAssetMapping(ctx, source)
+	if err != nil || mapping == nil {
+		return err == nil, err
+	}
+	return true, s.StoreUpdateAssetMapping(ctx, target, mapping)
+}
+
 func (s *BucketUpdateRepository) readUpdateMetadataFile(ctx context.Context, update types.Update) (*updateMetadataFile, error) {
 	file, err := s.updateStore.GetFile(ctx, update, "update-metadata.json")
 	if err != nil {

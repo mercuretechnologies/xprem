@@ -11,6 +11,7 @@ import (
 	"xprem/internal/providers/azure"
 	"xprem/internal/types"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
@@ -107,6 +108,10 @@ func (s *azureStore) DeletePrefix(ctx context.Context, prefix string) error {
 		g.Go(func() error { return s.Delete(gctx, key) })
 	}
 	return g.Wait()
+}
+
+func (s *azureStore) DeleteMany(ctx context.Context, keys []string) map[string]error {
+	return deleteEach(policy.WithRetryOptions(ctx, policy.RetryOptions{MaxRetries: -1}), keys, s.Delete)
 }
 
 // Copy authorizes the source through a short-lived read SAS, then polls the

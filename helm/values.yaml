@@ -447,6 +447,18 @@ environment:
     enabled:
       - key: "archiveAuditLogs"
         is: "true"
+  # Deletion of the files no update uses any more. Unset or "off" keeps every
+  # file; "dry-run" logs how many would be deleted; "delete" removes a file
+  # once it has gone unused for BLOB_CLEANUP_GRACE_HOURS (24 when unset). Set
+  # "delete" only once every replica runs a version that has this setting.
+  - name: "BLOB_CLEANUP"
+    value: ""
+    enabled: true
+    required: false
+  - name: "BLOB_CLEANUP_GRACE_HOURS"
+    value: ""
+    enabled: true
+    required: false
   # Bundle diffing. The two tuning values default server-side to 64 MB and
   # 0.3 when unset. A patch job peaks at about six times the maximum bundle
   # size and two run at once, so leave the server that much memory headroom.

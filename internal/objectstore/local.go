@@ -130,6 +130,10 @@ func (s *localStore) DeletePrefix(_ context.Context, prefix string) error {
 	return os.RemoveAll(path)
 }
 
+func (s *localStore) DeleteMany(ctx context.Context, keys []string) map[string]error {
+	return deleteEach(ctx, keys, s.Delete)
+}
+
 func (s *localStore) Copy(ctx context.Context, from, to string) error {
 	source, err := s.path(from)
 	if err != nil {

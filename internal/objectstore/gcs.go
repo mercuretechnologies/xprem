@@ -106,6 +106,10 @@ func (s *gcsStore) DeletePrefix(ctx context.Context, prefix string) error {
 	return g.Wait()
 }
 
+func (s *gcsStore) DeleteMany(ctx context.Context, keys []string) map[string]error {
+	return deleteEach(ctx, keys, s.Delete)
+}
+
 func (s *gcsStore) Copy(ctx context.Context, from, to string) error {
 	bucketHandle, err := s.handle()
 	if err != nil {

@@ -30,6 +30,10 @@ const QueueBSDiff = "bsdiff"
 // whole map in memory, so one at a time.
 const QueueSourcemapIndex = "sourcemap-index"
 
+// QueueBlobSweep is a queue of its own so that a replica older than the job
+// never fetches it.
+const QueueBlobSweep = "blob-sweep"
+
 type Client struct {
 	pool        *pgxpool.Pool
 	workers     *river.Workers
@@ -76,6 +80,7 @@ func (c *Client) Start(ctx context.Context) error {
 			river.QueueDefault:  {MaxWorkers: 10},
 			QueueBSDiff:         {MaxWorkers: 2},
 			QueueSourcemapIndex: {MaxWorkers: 1},
+			QueueBlobSweep:      {MaxWorkers: 1},
 		},
 		Workers:      c.workers,
 		PeriodicJobs: c.periodic,

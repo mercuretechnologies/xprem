@@ -595,30 +595,6 @@ func (s *DeploymentService) RequestUploadURLs(ctx context.Context, params Reques
 
 	updateId := update2.GenerateUpdateTimestamp(params.Platform)
 
-	files := uploadFiles(params.Files)
-
-	storedBlobs := s.dedupExistingUploadAssets(ctx, params.AppID, params.RequestID, files)
-	if len(storedBlobs) > 0 {
-		log.Printf("[RequestID: %s] Reusing %d blobs already in cas", params.RequestID, len(storedBlobs))
-		files = slices.DeleteFunc(files, func(file bucket.UploadFile) bool {
-			_, stored := storedBlobs[file.Hash]
-			return stored && !file.InUpdateFolder
-		})
-	}
-
-	updateRequests, err := bucket.RequestUploadUrlsForFileUpdates(
-		ctx,
-		params.AppID,
-		params.BranchName,
-		params.RuntimeVersion,
-		update2.ConvertUpdateTimestampToString(updateId),
-		files,
-	)
-	if err != nil {
-		log.Printf("[RequestID: %s] Error requesting upload urls: %v", params.RequestID, err)
-		return nil, err
-	}
-
 	var newUpdate *types.Update
 	if params.RolloutPercentage != nil {
 		newUpdate, err = s.updateRepo.CreateUpdateWithRollout(
@@ -661,6 +637,32 @@ func (s *DeploymentService) RequestUploadURLs(ctx context.Context, params Reques
 		log.Printf("[RequestID: %s] Error storing update asset mapping: %v", params.RequestID, err)
 		return nil, err
 	}
+
+	// Looked for only now that the mapping is stored: the sweep leaves a
+	// referenced blob alone, so one found here is still there at publish.
+	files := uploadFiles(params.Files)
+	storedBlobs := s.dedupExistingUploadAssets(ctx, params.AppID, params.RequestID, files)
+	if len(storedBlobs) > 0 {
+		log.Printf("[RequestID: %s] Reusing %d blobs already in cas", params.RequestID, len(storedBlobs))
+		files = slices.DeleteFunc(files, func(file bucket.UploadFile) bool {
+			_, stored := storedBlobs[file.Hash]
+			return stored && !file.InUpdateFolder
+		})
+	}
+
+	updateRequests, err := bucket.RequestUploadUrlsForFileUpdates(
+		ctx,
+		params.AppID,
+		params.BranchName,
+		params.RuntimeVersion,
+		update2.ConvertUpdateTimestampToString(updateId),
+		files,
+	)
+	if err != nil {
+		log.Printf("[RequestID: %s] Error requesting upload urls: %v", params.RequestID, err)
+		return nil, err
+	}
+
 	if params.Sourcemap != nil && s.sourcemapStore != nil {
 		sourcemapRequest, err := s.requestSourcemapUpload(ctx, params, *newUpdate)
 		if err != nil {
@@ -835,10 +837,6 @@ func (s *DeploymentService) republishUpdateInternal(ctx context.Context, previou
 	if metadata.Platform != platform {
 		return nil, &RepublishError{Status: http.StatusBadRequest, Message: "Update platform mismatch"}
 	}
-	mapping, err := s.updateRepo.GetUpdateAssetMapping(ctx, *existing)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the source update asset mapping: %w", err)
-	}
 	sourcemapHash, err := s.updateRepo.GetUpdateSourcemapHash(ctx, *existing)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the source update sourcemap: %w", err)
@@ -855,10 +853,12 @@ func (s *DeploymentService) republishUpdateInternal(ctx context.Context, previou
 	}
 	// Shared blobs are not copied with the update folder. Preserve their mapping
 	// before publishing the new update; legacy updates have no mapping to copy.
-	if mapping != nil {
-		if err := s.updateRepo.StoreUpdateAssetMapping(ctx, *newUpdate, mapping); err != nil {
-			return nil, fmt.Errorf("failed to store the republished update asset mapping: %w", err)
-		}
+	copied, err := s.updateRepo.CopyUpdateAssetMapping(ctx, *existing, *newUpdate)
+	if err != nil {
+		return nil, fmt.Errorf("failed to store the republished update asset mapping: %w", err)
+	}
+	if !copied {
+		return nil, &RepublishError{Status: http.StatusNotFound, Message: "No update found"}
 	}
 	if sourcemapHash != nil {
 		if err := s.updateRepo.StoreUpdateSourcemapHash(ctx, *newUpdate, *sourcemapHash); err != nil {

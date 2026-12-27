@@ -387,6 +387,18 @@ func (r *fakeUpdateRepo) StoreUpdateAssetMapping(_ context.Context, update types
 	return nil
 }
 
+func (r *fakeUpdateRepo) CopyUpdateAssetMapping(_ context.Context, source, target types.Update) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	from := r.findRowLocked(source.AppId, source.Branch, source.RuntimeVersion, source.UpdateId)
+	to := r.findRowLocked(target.AppId, target.Branch, target.RuntimeVersion, target.UpdateId)
+	if from == nil || to == nil {
+		return false, nil
+	}
+	to.assetMapping = from.assetMapping
+	return true, nil
+}
+
 func (r *fakeUpdateRepo) GetUpdateSourcemapHash(_ context.Context, update types.Update) (*string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

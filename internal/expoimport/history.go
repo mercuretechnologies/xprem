@@ -312,11 +312,24 @@ func (s *Service) importHistoryUpdate(ctx context.Context, appId string, history
 	params.UpdateType = types.NormalUpdate
 	params.UpdateUUID = &expoUpdateUUIDStr
 	params.AssetMapping = mapping
-	inserted, err := s.updateRepo.ImportUpdate(ctx, params)
-	if err != nil {
+	params.VerifyBlobs = func(ctx context.Context) error {
+		return s.verifyHistoryBlobs(ctx, appId, mapping)
+	}
+	var inserted bool
+	for attempt := 0; ; attempt++ {
+		inserted, err = s.updateRepo.ImportUpdate(ctx, params)
+		if !errors.Is(err, errHistoryBlobMissing) || attempt == historyBlobRestores {
+			break
+		}
+		// A sweep took the blob between its check in cas and the insert.
+		if _, skipReason, err = s.storeHistoryBlobs(ctx, appId, served); err != nil || skipReason != "" {
+			break
+		}
+	}
+	if err != nil || skipReason != "" {
 		// Without the row the config files are unreachable orphans.
 		s.deleteHistoryUpdateFolder(ctx, update)
-		return "", err
+		return skipReason, err
 	}
 	touched[branchRuntime{branch: historyUpdate.BranchName, runtime: historyUpdate.RuntimeVersion}] = true
 	if !inserted {
@@ -326,7 +339,35 @@ func (s *Service) importHistoryUpdate(ctx context.Context, appId string, history
 	return "", nil
 }
 
-const historyDownloadConcurrency = 8
+const (
+	historyDownloadConcurrency = 8
+	historyBlobRestores        = 2
+)
+
+var errHistoryBlobMissing = errors.New("blob missing from cas")
+
+func (s *Service) verifyHistoryBlobs(ctx context.Context, appId string, mapping *types.UpdateAssetMapping) error {
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(historyDownloadConcurrency)
+	seen := make(map[string]bool, len(mapping.Assets)+1)
+	for _, asset := range append([]types.ShapedAsset{mapping.LaunchAsset}, mapping.Assets...) {
+		if seen[asset.Hash] {
+			continue
+		}
+		seen[asset.Hash] = true
+		group.Go(func() error {
+			exists, err := s.blobStore.Exists(groupCtx, appId, asset.Hash)
+			if err != nil {
+				return fmt.Errorf("failed to check cas for asset %q: %w", asset.Key, err)
+			}
+			if !exists {
+				return fmt.Errorf("%w: %s", errHistoryBlobMissing, asset.Hash)
+			}
+			return nil
+		})
+	}
+	return group.Wait()
+}
 
 // skipUpdate is a per-update problem: it skips the update instead of failing the job.
 type skipUpdate struct{ reason string }

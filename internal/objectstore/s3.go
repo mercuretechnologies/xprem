@@ -109,34 +109,52 @@ func (s *s3Store) DeletePrefix(ctx context.Context, prefix string) error {
 	if err != nil {
 		return err
 	}
-	return deleteS3Objects(ctx, client, s.bucket, keys)
+	failures := deleteS3Objects(ctx, client, s.bucket, keys)
+	for key, err := range failures {
+		return fmt.Errorf("%d of %d objects not deleted, one of them %s: %w", len(failures), len(keys), key, err)
+	}
+	return nil
 }
 
-func deleteS3Objects(ctx context.Context, client *s3.Client, bucket string, keys []string) error {
+func (s *s3Store) DeleteMany(ctx context.Context, keys []string) map[string]error {
+	client, err := s.client()
+	if err != nil {
+		failures := make(map[string]error, len(keys))
+		for _, key := range keys {
+			failures[key] = err
+		}
+		return failures
+	}
+	return deleteS3Objects(ctx, client, s.bucket, keys, s3SingleAttempt)
+}
+
+func s3SingleAttempt(o *s3.Options) { o.Retryer = awssdk.NopRetryer{} }
+
+func deleteS3Objects(ctx context.Context, client *s3.Client, bucket string, keys []string, optFns ...func(*s3.Options)) map[string]error {
 	const batchSize = 1000
-	var refused []s3types.Error
+	failures := make(map[string]error)
 	for start := 0; start < len(keys); start += batchSize {
-		end := min(start+batchSize, len(keys))
-		objects := make([]s3types.ObjectIdentifier, 0, end-start)
-		for _, key := range keys[start:end] {
+		batch := keys[start:min(start+batchSize, len(keys))]
+		objects := make([]s3types.ObjectIdentifier, 0, len(batch))
+		for _, key := range batch {
 			objects = append(objects, s3types.ObjectIdentifier{Key: awssdk.String(key)})
 		}
 		out, err := client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: awssdk.String(bucket),
 			Delete: &s3types.Delete{Objects: objects, Quiet: awssdk.Bool(true)},
-		})
+		}, optFns...)
 		if err != nil {
-			return fmt.Errorf("DeleteObjects error: %w", err)
+			for _, key := range batch {
+				failures[key] = fmt.Errorf("DeleteObjects error: %w", err)
+			}
+			continue
 		}
 		// A 200 response still lists the keys S3 did not delete.
-		refused = append(refused, out.Errors...)
+		for _, refused := range out.Errors {
+			failures[awssdk.ToString(refused.Key)] = fmt.Errorf("DeleteObjects error: %s: %s", awssdk.ToString(refused.Code), awssdk.ToString(refused.Message))
+		}
 	}
-	if len(refused) > 0 {
-		first := refused[0]
-		return fmt.Errorf("DeleteObjects error: %d of %d objects not deleted, first %s: %s: %s",
-			len(refused), len(keys), awssdk.ToString(first.Key), awssdk.ToString(first.Code), awssdk.ToString(first.Message))
-	}
-	return nil
+	return failures
 }
 
 func (s *s3Store) Copy(ctx context.Context, from, to string) error {
