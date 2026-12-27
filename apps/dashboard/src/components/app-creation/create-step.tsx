@@ -19,15 +19,7 @@ export const CreateStep = ({ creation }: { creation: AppCreation }) => (
         required
       />
     </div>
-    <KeysModeSelector
-      keysMode={creation.keysMode}
-      setKeysMode={creation.setKeysMode}
-      publicSecretId={creation.publicSecretId}
-      setPublicSecretId={creation.setPublicSecretId}
-      privateSecretId={creation.privateSecretId}
-      setPrivateSecretId={creation.setPrivateSecretId}
-      disabled={creation.isSubmitting}
-    />
+    <KeysModeSelector creation={creation} disabled={creation.isSubmitting} />
     <DialogFooter className="pt-2 border-t border-border gap-2 sm:gap-0">
       <Button
         type="button"

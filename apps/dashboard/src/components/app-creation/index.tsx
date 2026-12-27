@@ -34,7 +34,7 @@ export const CreateAppModal = ({ isOpen, onClose, onAppCreated }: CreateAppModal
 
   return (
     <Dialog open={isOpen} onOpenChange={open => !open && creation.handleClose()}>
-      <DialogContent className="sm:max-w-[480px]">
+      <DialogContent className="max-h-[calc(100dvh_-_2rem)] overflow-y-auto sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle className="text-lg">
             {mode === 'create' ? 'New application' : 'Import from Expo'}
