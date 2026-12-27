@@ -205,3 +205,47 @@ func TestClearMakesTheNextGetReadAgain(t *testing.T) {
 	assertServes(t, cache, "second")
 	assert.EqualValues(t, 2, reads.Load())
 }
+
+func TestGetOfAnUnknownSecretTakesTheValueOfTheReadItWaitedFor(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	slow := func() (string, error) {
+		close(started)
+		<-release
+		return "first", nil
+	}
+	cache, reads := newTestCache(time.Hour, slow, failure(errOutage))
+
+	fresh := make(chan string, 1)
+	go func() {
+		value, _ := cache.Fresh(testSecret)
+		fresh <- value
+	}()
+	<-started
+	got := make(chan string, 1)
+	go func() {
+		value, _ := cache.Get(testSecret)
+		got <- value
+	}()
+	// Let Get wait for its turn behind the read under way.
+	time.Sleep(50 * time.Millisecond)
+
+	close(release)
+	assert.Equal(t, "first", <-fresh)
+	assert.Equal(t, "first", <-got)
+	assert.EqualValues(t, 1, reads.Load())
+}
+
+func TestTheLockOfASecretDoesNotOutliveItsReads(t *testing.T) {
+	cache, _ := newTestCache(time.Hour, failure(errDenied))
+	for _, name := range []string{"unreadable-1", "unreadable-2"} {
+		_, err := cache.Get(name)
+		require.ErrorIs(t, err, errDenied)
+		_, err = cache.Fresh(name)
+		require.ErrorIs(t, err, errDenied)
+	}
+
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	assert.Empty(t, cache.reading)
+}

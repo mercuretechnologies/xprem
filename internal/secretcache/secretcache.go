@@ -26,8 +26,10 @@ type Cache struct {
 	transient  func(error) bool
 
 	entries sync.Map // name -> *entry
-	reading sync.Map // name -> *sync.Mutex
 	flight  singleflight.Group
+
+	mu      sync.Mutex
+	reading map[string]*readLock
 }
 
 type entry struct {
@@ -36,10 +38,17 @@ type entry struct {
 	refreshing atomic.Bool
 }
 
+// readLock makes the reads of one secret wait for each other. It lasts as long
+// as a read holds or awaits it.
+type readLock struct {
+	sync.Mutex
+	users int
+}
+
 // New returns a cache that reads secrets with read. transient tells a manager
 // that did not answer from one that answered that the secret is not readable.
 func New(ttl time.Duration, read func(name string) (string, error), transient func(error) bool) *Cache {
-	return &Cache{ttl: ttl, retryPause: retryPause, read: read, transient: transient}
+	return &Cache{ttl: ttl, retryPause: retryPause, read: read, transient: transient, reading: map[string]*readLock{}}
 }
 
 // Get returns the value of a secret. It fails only when no value is known:
@@ -48,17 +57,19 @@ func (c *Cache) Get(name string) (string, error) {
 	if known, ok := c.entries.Load(name); ok {
 		e := known.(*entry)
 		if !time.Now().Before(e.refreshAt) && e.refreshing.CompareAndSwap(false, true) {
-			go c.fetch(name, e)
+			go c.refresh(name, e)
 		}
 		return e.value, nil
 	}
 	// One read for every caller of an unknown secret; other secrets are not
 	// held up.
 	value, err, _ := c.flight.Do(name, func() (any, error) {
+		defer c.lockReads(name)()
+		// The read awaited may have made the secret known.
 		if known, ok := c.entries.Load(name); ok {
 			return known.(*entry).value, nil
 		}
-		return c.fetch(name, nil)
+		return c.settle(name)
 	})
 	return value.(string), err
 }
@@ -67,7 +78,8 @@ func (c *Cache) Get(name string) (string, error) {
 // that must not act on an old value: it fails when that read fails. The read
 // is its own, never one that started before the call.
 func (c *Cache) Fresh(name string) (string, error) {
-	return c.fetch(name, nil)
+	defer c.lockReads(name)()
+	return c.settle(name)
 }
 
 // Clear forgets every secret, so that the next Get of each reads it again. A
@@ -76,18 +88,42 @@ func (c *Cache) Clear() {
 	c.entries.Clear()
 }
 
-// fetch makes one read of a secret and settles its outcome. The reads of one
-// secret never overlap. A background refresh passes the entry it refreshes,
-// and gives up when another read settled the secret while it waited.
-func (c *Cache) fetch(name string, stale *entry) (string, error) {
-	lock, _ := c.reading.LoadOrStore(name, new(sync.Mutex))
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
-
-	known, _ := c.entries.Load(name)
-	if stale != nil && known != any(stale) {
-		return "", nil
+// refresh reads again a secret whose value is due, unless another read settled
+// it in the meantime.
+func (c *Cache) refresh(name string, due *entry) {
+	defer c.lockReads(name)()
+	if known, _ := c.entries.Load(name); known == any(due) {
+		c.settle(name)
 	}
+}
+
+// lockReads waits for the turn of a read of a secret, and returns what ends
+// that turn: the reads of one secret never overlap.
+func (c *Cache) lockReads(name string) (unlock func()) {
+	c.mu.Lock()
+	lock := c.reading[name]
+	if lock == nil {
+		lock = &readLock{}
+		c.reading[name] = lock
+	}
+	lock.users++
+	c.mu.Unlock()
+
+	lock.Lock()
+	return func() {
+		lock.Unlock()
+		c.mu.Lock()
+		if lock.users--; lock.users == 0 {
+			delete(c.reading, name)
+		}
+		c.mu.Unlock()
+	}
+}
+
+// settle makes one read of a secret and records its outcome. Its caller holds
+// the lock of the secret's reads.
+func (c *Cache) settle(name string) (string, error) {
+	known, _ := c.entries.Load(name)
 	value, err := c.read(name)
 	switch {
 	case err == nil:
