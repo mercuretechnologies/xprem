@@ -47,7 +47,11 @@ func deleteEach(ctx context.Context, keys []string, deleteKey func(context.Conte
 	g.SetLimit(runtime.NumCPU())
 	for _, key := range keys {
 		g.Go(func() error {
-			if err := deleteKey(ctx, key); err != nil {
+			err := ctx.Err()
+			if err == nil {
+				err = deleteKey(ctx, key)
+			}
+			if err != nil {
 				mu.Lock()
 				failures[key] = err
 				mu.Unlock()

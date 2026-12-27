@@ -113,6 +113,20 @@ func TestLocalStoreListsAndDeletesLikeAnObjectStore(t *testing.T) {
 	assert.Equal(t, []string{"100"}, names)
 }
 
+func TestLocalDeleteManySendsNothingOnceTheContextIsOver(t *testing.T) {
+	store := Open(ModeLocal, t.TempDir())
+	require.NoError(t, store.Put(context.Background(), "app/cas/one", strings.NewReader("one")))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	failures := store.DeleteMany(ctx, []string{"app/cas/one"})
+
+	assert.ErrorIs(t, failures["app/cas/one"], context.Canceled)
+	exists, err := store.Exists(context.Background(), "app/cas/one")
+	require.NoError(t, err)
+	assert.True(t, exists)
+}
+
 func TestWithPrefixKeepsKeysRelative(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
