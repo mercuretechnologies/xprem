@@ -3,9 +3,11 @@ package gcp_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"xprem/config"
+	"xprem/internal/crypto"
 	"xprem/internal/providers/gcp"
 	"xprem/internal/repository"
 	"xprem/internal/services"
@@ -15,8 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// App creation reads its two secrets through this package, and only this
-// package can stand a fake Secret Manager in: hence a test of the service here.
+// The app service reads Google secrets through this package, and only this
+// package can stand a fake Secret Manager in: hence tests of the service here,
+// for its two callers that must not act on a value read earlier.
 
 type appRepo struct{ inserted int }
 
@@ -85,4 +88,38 @@ func TestAppCreationRefusedOnAnOutageLeavesTheOtherAppSigning(t *testing.T) {
 	// The first app still signs with the value read before the outage.
 	assert.Equal(t, "key", gcp.FetchSecret(privateVersionName))
 	assert.Equal(t, "key", gcp.FetchSecret(publicVersionName))
+}
+
+func TestCertificateIsBuiltFromTheSecretsOfTheMoment(t *testing.T) {
+	type keyPair struct{ public, private string }
+	var pairs [2]keyPair
+	for i := range pairs {
+		public, private, err := crypto.GenerateRSAKeyPair()
+		require.NoError(t, err)
+		pairs[i] = keyPair{public, private}
+	}
+	var current atomic.Int32
+	gcp.UseFakeSecretManager(t, func(w http.ResponseWriter, r *http.Request) {
+		pair := pairs[current.Load()]
+		if strings.Contains(r.URL.Path, "xprem-public") {
+			gcp.WriteSecretPayload(w, pair.public)
+			return
+		}
+		gcp.WriteSecretPayload(w, pair.private)
+	})
+	app := config.AppConfig{Id: "11111111-1111-1111-1111-111111111111", Name: "My App", CreatedAt: 1765000000000, Keys: config.KeysConfig{
+		Mode:                     config.KeysModeGCPSM,
+		PublicSecretVersionName:  publicVersionName,
+		PrivateSecretVersionName: privateVersionName,
+	}}
+	appService := services.NewAppService(&appRepo{})
+	first, err := appService.CertificateFor(context.Background(), app)
+	require.NoError(t, err)
+
+	// Both secrets now hold another pair, and the first one is still in memory.
+	current.Store(1)
+	second, err := appService.CertificateFor(context.Background(), app)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
+	assert.Equal(t, pairs[1].private, gcp.FetchSecret(privateVersionName))
 }
