@@ -5,38 +5,33 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestS3DeletePrefixReportsKeysTheStoreRefused(t *testing.T) {
-	const listed = "<Contents><Key>app/main/1/200/file</Key></Contents>"
-	var deletes int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/xml")
-		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, "<ListBucketResult>"+strings.Repeat(listed, 1001)+"</ListBucketResult>")
-			return
-		}
-		deletes++
-		if deletes == 1 {
-			_, _ = io.WriteString(w, "<DeleteResult><Error><Key>app/main/1/200/locked</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error></DeleteResult>")
-			return
-		}
-		_, _ = io.WriteString(w, "<DeleteResult></DeleteResult>")
+func TestS3DeleteReportsTheKeysTheStoreRefused(t *testing.T) {
+	answers := []string{
+		"<DeleteResult><Error><Key>locked</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error></DeleteResult>",
+		"<DeleteResult></DeleteResult>",
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, answers[0])
+		answers = answers[1:]
 	}))
 	defer server.Close()
-	t.Setenv("AWS_REGION", "us-east-1")
-	t.Setenv("AWS_ACCESS_KEY_ID", "test")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
-	t.Setenv("AWS_BASE_ENDPOINT", server.URL)
-	t.Setenv("AWS_S3_FORCE_PATH_STYLE", "true")
+	client := s3.New(s3.Options{
+		Region:       "us-east-1",
+		BaseEndpoint: awssdk.String(server.URL),
+		UsePathStyle: true,
+		Credentials:  awssdk.AnonymousCredentials{},
+	})
 
-	err := Open(ModeS3, "bucket").DeletePrefix(context.Background(), "app/main/1/200/")
+	err := deleteS3Objects(context.Background(), client, "bucket", make([]string, 1001))
 
-	require.ErrorContains(t, err, "app/main/1/200/locked: AccessDenied")
-	assert.Equal(t, 2, deletes, "a refused key kept the next batch from being deleted")
+	require.ErrorContains(t, err, "1 of 1001 objects not deleted, first locked: AccessDenied")
+	assert.Empty(t, answers, "a refused key kept the next batch from being deleted")
 }

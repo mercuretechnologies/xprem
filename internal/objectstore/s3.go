@@ -109,6 +109,10 @@ func (s *s3Store) DeletePrefix(ctx context.Context, prefix string) error {
 	if err != nil {
 		return err
 	}
+	return deleteS3Objects(ctx, client, s.bucket, keys)
+}
+
+func deleteS3Objects(ctx context.Context, client *s3.Client, bucket string, keys []string) error {
 	const batchSize = 1000
 	var refused []s3types.Error
 	for start := 0; start < len(keys); start += batchSize {
@@ -118,7 +122,7 @@ func (s *s3Store) DeletePrefix(ctx context.Context, prefix string) error {
 			objects = append(objects, s3types.ObjectIdentifier{Key: awssdk.String(key)})
 		}
 		out, err := client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
-			Bucket: awssdk.String(s.bucket),
+			Bucket: awssdk.String(bucket),
 			Delete: &s3types.Delete{Objects: objects, Quiet: awssdk.Bool(true)},
 		})
 		if err != nil {
