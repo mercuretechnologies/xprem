@@ -99,9 +99,9 @@ func (s *Sweeper) sweepApp(ctx context.Context, appID pgtype.UUID) error {
 	}
 	deleted := 0
 	for {
-		claimed, failed, err := s.sweepBatch(ctx, appID, grace)
-		deleted += claimed - failed
-		if err != nil || failed > 0 || claimed < sweepBatchSize {
+		count, more, err := s.sweepBatch(ctx, appID, grace)
+		deleted += count
+		if err != nil || !more {
 			if deleted > 0 {
 				log.Printf("[blob-sweep] deleted %d blob(s) of app %s", deleted, appID)
 			}
@@ -112,15 +112,16 @@ func (s *Sweeper) sweepApp(ctx context.Context, appID pgtype.UUID) error {
 
 // sweepBatch deletes the objects while their rows are locked: a publish naming
 // one of them waits, then sees it gone.
-func (s *Sweeper) sweepBatch(ctx context.Context, appID pgtype.UUID, grace pgtype.Interval) (claimed, failed int, err error) {
+func (s *Sweeper) sweepBatch(ctx context.Context, appID pgtype.UUID, grace pgtype.Interval) (deleted int, more bool, err error) {
 	// Runs from before the claim, whose hold must outlast every delete sent.
 	deleteCtx, cancel := context.WithTimeout(ctx, s.deleteTimeout)
 	defer cancel()
 	hold := pgtype.Interval{Microseconds: (s.deleteTimeout + s.settle).Microseconds(), Valid: true}
 	due, err := s.engine.Queries.ClaimOrphanedBlobs(ctx, pgdb.ClaimOrphanedBlobsParams{AppID: appID, Grace: grace, BatchSize: sweepBatchSize, Hold: hold})
 	if err != nil || len(due) == 0 {
-		return 0, 0, err
+		return 0, false, err
 	}
+	more = len(due) == sweepBatchSize
 	// Once objects are deleted the rows must follow, even if the job is stopped.
 	txCtx := context.WithoutCancel(ctx)
 	err = s.engine.WithTx(txCtx, func(q *pgdb.Queries) error {
@@ -140,7 +141,7 @@ func (s *Sweeper) sweepBatch(ctx context.Context, appID pgtype.UUID, grace pgtyp
 			// locked meanwhile, or a publish could reuse the blob just before it goes.
 			time.Sleep(s.settle)
 		}
-		claimed, failed = len(hashes), len(failures)
+		deleted, more = len(hashes)-len(failures), more && len(failures) == 0
 		var gone, kept []string
 		for _, hash := range hashes {
 			if failure, notDeleted := failures[hash]; notDeleted {
@@ -155,5 +156,5 @@ func (s *Sweeper) sweepBatch(ctx context.Context, appID pgtype.UUID, grace pgtyp
 		}
 		return q.RequeueOrphanedBlobs(txCtx, pgdb.RequeueOrphanedBlobsParams{AppID: appID, Hashes: kept})
 	})
-	return claimed, failed, err
+	return deleted, more, err
 }

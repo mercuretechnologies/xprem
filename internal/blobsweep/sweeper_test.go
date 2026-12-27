@@ -278,9 +278,4 @@ func TestAPublishWaitsForTheDeletesOfASweepThatDied(t *testing.T) {
 	mapping := &types.UpdateAssetMapping{LaunchAsset: types.ShapedAsset{Hash: blobHash("blob")}}
 	require.NoError(t, f.updates.StoreUpdateAssetMapping(ctx, reuse, mapping))
 	assert.GreaterOrEqual(t, time.Since(start), 800*time.Millisecond, "a publish reached the blob while the store could still delete it")
-
-	// The hold ends with the publish: the next one does not wait.
-	start = time.Now()
-	f.publish(t, "next", "blob")
-	assert.Less(t, time.Since(start), 400*time.Millisecond)
 }

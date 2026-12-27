@@ -148,6 +148,7 @@ WHERE tracked.app_id = @app_id
       WHERE done.app_id = tracked.app_id AND done.completed_at < now() - sqlc.arg('grace')::interval
   )
   AND tracked.orphaned_at < now() - sqlc.arg('grace')::interval
+  AND (tracked.deleting_until IS NULL OR tracked.deleting_until < now())
   AND NOT EXISTS (
       SELECT 1 FROM update_blobs refs
       WHERE refs.app_id = tracked.app_id AND refs.hash = tracked.hash
