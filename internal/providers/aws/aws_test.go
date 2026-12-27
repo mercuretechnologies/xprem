@@ -175,6 +175,34 @@ func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
 	}
 }
 
+func TestFetchSecretRecoversFromADeniedFirstRead(t *testing.T) {
+	var denied atomic.Bool
+	denied.Store(true)
+	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		if denied.Load() {
+			writeSecretsManagerError(w, http.StatusBadRequest, "AccessDeniedException")
+			return
+		}
+		writeSecretString(w, "key")
+	})
+
+	assert.Empty(t, FetchSecret(testSecretName))
+	denied.Store(false)
+	assert.Equal(t, "key", FetchSecret(testSecretName))
+}
+
+func TestCheckSecretFailsOnARefusalNotOnAnOutage(t *testing.T) {
+	status, code := http.StatusBadRequest, "AccessDeniedException"
+	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeSecretsManagerError(w, status, code)
+	})
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+
+	assert.ErrorContains(t, CheckSecret(testSecretName), testSecretName)
+	status, code = http.StatusInternalServerError, "InternalServiceError"
+	assert.NoError(t, CheckSecret(testSecretName))
+}
+
 func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
 	answers := map[string]struct {
 		handler   http.HandlerFunc
@@ -201,6 +229,9 @@ func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
 		"no secret string": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/x-amz-json-1.1")
 			_, _ = w.Write([]byte(`{"Name":"` + testSecretName + `"}`))
+		}, false},
+		"empty secret string": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretString(w, "")
 		}, false},
 	}
 	for name, answer := range answers {

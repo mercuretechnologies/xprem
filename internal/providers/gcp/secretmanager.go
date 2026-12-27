@@ -50,10 +50,9 @@ func getSecretManager() (*secretmanager.Service, error) {
 // FetchSecret reads one Secret Manager secret version, memoized for
 // secretCacheTTL: signing paths call it per request.
 //
-// Unlike aws.FetchSecret it does not exit the process on failure, since one
-// app's unreadable secret would otherwise stop the server for every app. It
-// logs and returns "", which fails that app's signing the same way an
-// unsealable mode=database key does.
+// It does not exit the process on failure, since one app's unreadable secret
+// would otherwise stop the server for every app. It logs and returns "", which
+// fails that app's signing the same way an unsealable mode=database key does.
 func FetchSecret(versionName string) string {
 	value, _ := secretCache.Get(versionName)
 	return value

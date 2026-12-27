@@ -67,6 +67,15 @@ func ReadDBKeysMasterKey() string {
 	return ""
 }
 
+// CheckDBKeysMasterKey fails when the master key is in a secret that AWS
+// Secrets Manager refuses to give.
+func CheckDBKeysMasterKey() error {
+	if secretId := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretId != "" {
+		return aws.CheckSecret(secretId)
+	}
+	return nil
+}
+
 func readExpoKey(app config.AppConfig, public bool) string {
 	k := app.Keys
 	switch k.Mode {
@@ -151,6 +160,17 @@ func GetPrivateCloudfrontKey() string {
 		return readPEMFile(path)
 	}
 	return ""
+}
+
+// HasPrivateCloudfrontKey counts a key kept in AWS Secrets Manager as present
+// without reading it: the CDN is chosen once per process, so an unreadable
+// secret would otherwise disable CloudFront until the next restart.
+func HasPrivateCloudfrontKey() bool {
+	mode := config.GetEnv("KEYS_STORAGE_TYPE")
+	if mode != "environment" && mode != "local" && config.GetEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID") != "" {
+		return true
+	}
+	return GetPrivateCloudfrontKey() != ""
 }
 
 var cloudfrontSourceMismatchOnce sync.Once
