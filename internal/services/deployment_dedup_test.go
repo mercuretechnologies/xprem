@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -169,4 +170,23 @@ func TestProcessUploadedUpdate_ALateUploadDoesNotChangeThePublishedUpdate(t *tes
 	published, err = update2.GetExpoConfig(ctx, *update)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"name":"published"}`, string(published))
+}
+
+type undeletableUpdateStore struct{ *bucket.UpdateStore }
+
+func (undeletableUpdateStore) Delete(context.Context, string, string, string, string) error {
+	return errors.New("AccessDenied")
+}
+
+func TestProcessUploadedUpdate_SaysWhyAnUpdateIsInvalidWhenItsFolderCannotBeDeleted(t *testing.T) {
+	svc, h := newDedupTestHarness(t)
+	svc.updateStore = undeletableUpdateStore{bucket.GetBucket().UpdateStore}
+	resp, err := svc.RequestUploadURLs(context.Background(), publishParams(h, publishFiles(launchAssetPath)))
+	require.NoError(t, err)
+
+	_, err = svc.ProcessUploadedUpdate(context.Background(), ProcessUpdateParams{
+		AppID: h.appId, BranchName: "main", RuntimeVersion: "1", UpdateID: strconv.FormatInt(resp.UpdateID, 10), Platform: types.PlatformIOS,
+	})
+
+	require.ErrorIs(t, err, ErrInvalidUpdate)
 }
