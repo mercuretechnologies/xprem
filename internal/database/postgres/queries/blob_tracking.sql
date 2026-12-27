@@ -96,11 +96,15 @@ ON CONFLICT (app_id) DO NOTHING;
 
 -- name: ClaimOrphanedBlobs :many
 -- Returns nothing for an app whose backfill is not complete: its references
--- are not all known yet.
+-- are not all known yet. The grace also runs from its completion: a mark set
+-- before that can be older than the deletion of the last branch using the blob.
 SELECT tracked.hash
 FROM tracked_blobs tracked
 WHERE tracked.app_id = @app_id
-  AND EXISTS (SELECT 1 FROM blob_backfills done WHERE done.app_id = tracked.app_id)
+  AND EXISTS (
+      SELECT 1 FROM blob_backfills done
+      WHERE done.app_id = tracked.app_id AND done.completed_at < now() - sqlc.arg('grace')::interval
+  )
   AND tracked.orphaned_at < now() - sqlc.arg('grace')::interval
   AND NOT EXISTS (
       SELECT 1 FROM update_blobs refs
@@ -115,7 +119,10 @@ FOR UPDATE OF tracked SKIP LOCKED;
 SELECT count(*)
 FROM tracked_blobs tracked
 WHERE tracked.app_id = @app_id
-  AND EXISTS (SELECT 1 FROM blob_backfills done WHERE done.app_id = tracked.app_id)
+  AND EXISTS (
+      SELECT 1 FROM blob_backfills done
+      WHERE done.app_id = tracked.app_id AND done.completed_at < now() - sqlc.arg('grace')::interval
+  )
   AND tracked.orphaned_at < now() - sqlc.arg('grace')::interval
   AND NOT EXISTS (
       SELECT 1 FROM update_blobs refs

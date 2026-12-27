@@ -203,6 +203,12 @@ func TestSweepLeavesAnAppAloneUntilItsBackfillIsComplete(t *testing.T) {
 	assert.True(t, f.stored(t, "asset"))
 
 	require.NoError(t, f.branches.DeleteBranchByName(ctx, f.appId, "main"))
+	// The mark an earlier branch delete left while "main" was not recorded yet.
+	_, err := f.pool.Exec(ctx, "UPDATE tracked_blobs SET orphaned_at = now() - interval '1 day' WHERE app_id = $1", f.appId)
+	require.NoError(t, err)
+	require.NoError(t, f.sweeper(f.blobs, config.BlobCleanupDelete, time.Hour).Run(ctx))
+	require.True(t, f.stored(t, "bundle"), "swept before the delay had run from the end of the backfill")
+
 	require.NoError(t, sweeper.Run(ctx))
 	assert.False(t, f.stored(t, "bundle"))
 	assert.False(t, f.stored(t, "asset"))

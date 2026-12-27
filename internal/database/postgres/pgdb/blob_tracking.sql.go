@@ -71,7 +71,10 @@ const claimOrphanedBlobs = `-- name: ClaimOrphanedBlobs :many
 SELECT tracked.hash
 FROM tracked_blobs tracked
 WHERE tracked.app_id = $1
-  AND EXISTS (SELECT 1 FROM blob_backfills done WHERE done.app_id = tracked.app_id)
+  AND EXISTS (
+      SELECT 1 FROM blob_backfills done
+      WHERE done.app_id = tracked.app_id AND done.completed_at < now() - $2::interval
+  )
   AND tracked.orphaned_at < now() - $2::interval
   AND NOT EXISTS (
       SELECT 1 FROM update_blobs refs
@@ -89,7 +92,8 @@ type ClaimOrphanedBlobsParams struct {
 }
 
 // Returns nothing for an app whose backfill is not complete: its references
-// are not all known yet.
+// are not all known yet. The grace also runs from its completion: a mark set
+// before that can be older than the deletion of the last branch using the blob.
 func (q *Queries) ClaimOrphanedBlobs(ctx context.Context, arg ClaimOrphanedBlobsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, claimOrphanedBlobs, arg.AppID, arg.Grace, arg.BatchSize)
 	if err != nil {
@@ -155,7 +159,10 @@ const countOrphanedBlobs = `-- name: CountOrphanedBlobs :one
 SELECT count(*)
 FROM tracked_blobs tracked
 WHERE tracked.app_id = $1
-  AND EXISTS (SELECT 1 FROM blob_backfills done WHERE done.app_id = tracked.app_id)
+  AND EXISTS (
+      SELECT 1 FROM blob_backfills done
+      WHERE done.app_id = tracked.app_id AND done.completed_at < now() - $2::interval
+  )
   AND tracked.orphaned_at < now() - $2::interval
   AND NOT EXISTS (
       SELECT 1 FROM update_blobs refs
