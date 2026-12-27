@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { DeleteDialog } from '@/components/ui/delete-dialog';
 import { SecretField, SecretFields } from '@/components/app-creation/keys-mode-selector';
-import { useAppPermission } from '@/ee/lib/PermissionsContext';
+import { useAppPermission, usePermissions } from '@/ee/lib/PermissionsContext';
 import { useToast } from '@/hooks/use-toast';
 import { api, describeApiError, KeysMode, SigningKeySecrets } from '@/lib/api';
 
@@ -31,6 +31,7 @@ export function SigningKeys({
 }) {
   const canRead = useAppPermission('certificate:read', 'admin-only');
   const canManage = useAppPermission('certificate:manage', 'admin-only');
+  const { isAdmin } = usePermissions();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ['signingKeys', appId];
@@ -137,12 +138,12 @@ export function SigningKeys({
           {add.isPending ? 'Generating…' : 'Generate signing key'}
         </Button>
       )}
-      {canManage && secretFields && !adding && (
+      {isAdmin && secretFields && !adding && (
         <Button size="sm" onClick={() => setAdding(true)}>
           Add key
         </Button>
       )}
-      {canManage && secretFields && adding && (
+      {isAdmin && secretFields && adding && (
         <form onSubmit={submit} className="space-y-3">
           <SecretFields>
             <p className="text-xs leading-relaxed text-muted-foreground">

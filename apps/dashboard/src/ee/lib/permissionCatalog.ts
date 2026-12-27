@@ -39,7 +39,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       {
         value: 'certificate:manage',
         label: 'Manage signing keys',
-        description: 'Add and retire signing keys.',
+        description: 'Generate and retire signing keys. Only admins add one by secret name.',
       },
     ],
   },

@@ -8,7 +8,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"xprem/config"
+	handlers "xprem/internal/handlers/dashboard"
 	"xprem/internal/repository"
 	"xprem/internal/services"
 
@@ -205,4 +208,36 @@ func TestRequireAppVisible(t *testing.T) {
 	// Community fallback: everything stays visible.
 	require.Equal(t, http.StatusOK,
 		performAppRequest(t, RequireAppVisible(withLookup(unlicensedService(repo), lookup)), member).Code)
+}
+
+type signingKeyRepo struct {
+	services.AppRepository
+}
+
+func (signingKeyRepo) AddSigningKey(context.Context, string, string, config.SigningKey) error {
+	return nil
+}
+
+func TestAddingAKeyBySecretNameRequiresAnAdmin(t *testing.T) {
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	repo := newFakeRepo()
+	repo.grants["member-1"] = []AppGrant{{AppID: "app-1", ExtraPermissions: []Permission{PermCertificateManage}}}
+	lookup := &fakeUserLookup{users: map[string]repository.User{"member-1": {Id: "member-1"}}}
+	handler := handlers.NewAppHandler(services.NewAppService(signingKeyRepo{}), nil)
+	router := mux.NewRouter()
+	router.Handle("/api/apps/{APP_ID}/signing-keys",
+		RequirePermission(withLookup(licensedService(repo), lookup), PermCertificateManage, FallbackAdminOnly)(
+			http.HandlerFunc(handler.AddSigningKeyHandler)))
+
+	add := func(mode config.KeysMode, body string) *httptest.ResponseRecorder {
+		ctx := services.WithApp(context.Background(), config.AppConfig{Id: "app-1", Keys: config.KeysConfig{Mode: mode}})
+		ctx = services.WithPrincipal(ctx, &services.DashboardPrincipal{UserId: "member-1"})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/apps/app-1/signing-keys", strings.NewReader(body)).WithContext(ctx))
+		return recorder
+	}
+	refused := add(config.KeysModeAWSSM, `{"publicSecret":"other-app/public","privateSecret":"other-app/private"}`)
+	require.Equal(t, http.StatusForbidden, refused.Code)
+	require.Contains(t, refused.Body.String(), "admin")
+	require.Equal(t, http.StatusCreated, add(config.KeysModeDatabase, "").Code)
 }

@@ -64,17 +64,17 @@ Most providers are already supported. If yours is missing, feel free to open an 
 
 ### Rotate a signing certificate
 
-An app can hold several signing keys when its keys are sealed in the database, or kept in AWS Secrets Manager or Google Secret Manager. An app with local key files or environment keys signs with the one key of its configuration.
+With the database control plane, apps whose keys are in the database, AWS Secrets Manager or Google Secret Manager can hold several signing keys. Apps using local key files or environment variables sign with one key.
 
-1. In the dashboard, open **App info → Signing keys** and add the new key:
+1. Open **App info → Signing keys**.
    - **Database**: select **Generate signing key**.
-   - **AWS Secrets Manager, Google Secret Manager**: create an RSA key pair, for example with `npx eoas generate-certs`, and store the public key and the private key in two new secrets that the server can read. Select **Add key** and enter the names of the two secrets. xprem checks that it can read them and that they hold one key pair. It creates and changes nothing in your secret manager, and stores only the two names.
-2. Download its certificate and set `updates.codeSigningCertificate` to the PEM file in your app. Set `updates.codeSigningMetadata.keyid` to the new key ID and keep `alg` set to `rsa-v1_5-sha256`.
-3. Ship a new native build before the old certificate expires. Expo recommends setting a new `runtimeVersion` when you change certificates. [Expo key rotation guide](https://docs.expo.dev/eas-update/code-signing/#key-rotation)
-4. Keep both keys active while you support both builds. xprem uses the key ID requested by each build to sign its manifest and directives. Older builds that request a signature without a key ID use `main`.
-5. Select **Retire** when builds using the old certificate can stop receiving updates. A signing-key change can take up to 10 seconds to reach every replica. Delete the secrets of a key only after you retired it in xprem and that delay has passed: the builds of a key whose secret is gone receive no update.
+   - **AWS or Google**: store a new RSA key pair in two secrets the server can read (`npx eoas generate-certs` creates one). An admin then selects **Add key** and enters the two secret names.
+2. Download the new certificate and set it as `updates.codeSigningCertificate` in your app. Set `updates.codeSigningMetadata.keyid` to the new key ID.
+3. Ship a new native build before the old certificate expires, with a new `runtimeVersion` ([Expo guide](https://docs.expo.dev/eas-update/code-signing/#key-rotation)).
+4. Keep both keys while you support both builds. Each build gets updates signed with the key it asks for, and with `main` if it names none.
+5. Select **Retire** once the builds of the old key can stop receiving updates. Wait 10 seconds for every replica to follow before you delete its secrets.
 
-Upgrade every replica before you generate, add or retire a key, and do not roll back to a release without signing-key rotation once a build ships with a rotated certificate or once `main` is retired. Such a release only signs with `main`, so that build would stop accepting updates until you upgrade again, and on an AWS Secrets Manager app whose `main` is retired the server exits when it is asked to sign.
+**Upgrade every replica first**, before you generate, add or retire a key. Do not roll back to a release without key rotation once a build ships with a new certificate or once `main` is retired: that build stops accepting updates, and an AWS app without `main` makes such a release exit when it signs.
 
 ## Deployment
 

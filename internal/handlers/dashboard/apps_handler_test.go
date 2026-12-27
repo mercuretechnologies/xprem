@@ -251,6 +251,7 @@ func TestAddSigningKeyTakesNoSecretNameForADatabaseApp(t *testing.T) {
 	app := config.AppConfig{Id: "app-1", Keys: config.KeysConfig{Mode: config.KeysModeDatabase}}
 	repo := &signingKeyRepo{}
 	handler := NewAppHandler(services.NewAppService(repo), nil)
+	admin := services.WithPrincipal(services.WithApp(context.Background(), app), &services.DashboardPrincipal{IsAdmin: true})
 	for body, status := range map[string]int{
 		"":   http.StatusCreated,
 		"{}": http.StatusCreated,
@@ -259,7 +260,7 @@ func TestAddSigningKeyTakesNoSecretNameForADatabaseApp(t *testing.T) {
 	} {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/signing-keys", strings.NewReader(body))
-		handler.AddSigningKeyHandler(recorder, request.WithContext(services.WithApp(request.Context(), app)))
+		handler.AddSigningKeyHandler(recorder, request.WithContext(admin))
 		require.Equal(t, status, recorder.Code, "body %q: %s", body, recorder.Body.String())
 	}
 	require.Equal(t, 2, repo.added)
