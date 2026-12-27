@@ -16,6 +16,8 @@ import (
 	"xprem/internal/crypto"
 	"xprem/internal/types"
 	"xprem/internal/version"
+
+	"golang.org/x/sync/errgroup"
 )
 
 var ErrUpdateMetadataMissing = errors.New("metadata.json missing from storage")
@@ -63,9 +65,14 @@ var ErrInvalidExpoConfig = errors.New("invalid expoConfig.json")
 // retry instead of silently losing the uploaded files.
 var ErrExpoConfigUnreadable = errors.New("expoConfig.json could not be read")
 
+// ErrBlobVerificationUnavailable marks a storage failure, not a bad upload: the
+// folder must be kept so the CLI can retry.
+var ErrBlobVerificationUnavailable = errors.New("blob verification is temporarily unavailable")
+
 // VerifyUploadedUpdate reports whether every file the update announces actually
-// made it to storage. mapping is nil for an update published before the files
-// moved to cas/, whose assets are then looked for in the update folder.
+// made it to storage, and stores the blobs it staged once they match their
+// hash. mapping is nil for an update published before the files moved to cas/,
+// whose assets are then looked for in the update folder.
 func VerifyUploadedUpdate(ctx context.Context, update types.Update, mapping *types.UpdateAssetMapping) error {
 	metadata, errMetadata := GetMetadata(ctx, update)
 	if errMetadata != nil {
@@ -82,7 +89,7 @@ func VerifyUploadedUpdate(ctx context.Context, update types.Update, mapping *typ
 	if mapping == nil {
 		return verifyFolderUploaded(ctx, update, metadata)
 	}
-	return verifyBlobsUploaded(ctx, update.AppId, mapping)
+	return verifyBlobsUploaded(ctx, update, mapping)
 }
 
 func verifyFolderUploaded(ctx context.Context, update types.Update, metadata types.UpdateMetadata) error {
@@ -110,19 +117,40 @@ func verifyFolderUploaded(ctx context.Context, update types.Update, metadata typ
 	return nil
 }
 
-func verifyBlobsUploaded(ctx context.Context, appId string, mapping *types.UpdateAssetMapping) error {
-	resolvedBucket := bucket.GetBucket()
-	shaped := append([]types.ShapedAsset{mapping.LaunchAsset}, mapping.Assets...)
-	for _, asset := range shaped {
-		exists, err := resolvedBucket.BlobStore.Exists(ctx, appId, asset.Hash)
-		if err != nil {
-			return fmt.Errorf("checking blob %s: %w", asset.Hash, err)
+const blobVerifyConcurrency = 16
+
+func verifyBlobsUploaded(ctx context.Context, update types.Update, mapping *types.UpdateAssetMapping) error {
+	blobStore := bucket.GetBucket().BlobStore
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(blobVerifyConcurrency)
+	seen := make(map[string]struct{}, len(mapping.Assets)+1)
+	for _, asset := range append([]types.ShapedAsset{mapping.LaunchAsset}, mapping.Assets...) {
+		if _, alreadySeen := seen[asset.Hash]; alreadySeen {
+			continue
 		}
-		if !exists {
-			return fmt.Errorf("missing blob %s in update", asset.Hash)
-		}
+		seen[asset.Hash] = struct{}{}
+		g.Go(func() error {
+			exists, err := blobStore.Exists(ctx, update.AppId, asset.Hash)
+			if err != nil {
+				return fmt.Errorf("%w: checking blob %s: %w", ErrBlobVerificationUnavailable, asset.Hash, err)
+			}
+			if exists {
+				return nil
+			}
+			err = blobStore.Promote(ctx, update, asset.Hash)
+			switch {
+			case err == nil:
+				return nil
+			case errors.Is(err, bucket.ErrUploadMissing):
+				return fmt.Errorf("missing blob %s in update", asset.Hash)
+			case errors.Is(err, bucket.ErrBlobHashMismatch):
+				return fmt.Errorf("storing blob %s: %w", asset.Hash, err)
+			default:
+				return fmt.Errorf("%w: storing blob %s: %w", ErrBlobVerificationUnavailable, asset.Hash, err)
+			}
+		})
 	}
-	return nil
+	return g.Wait()
 }
 
 // AreUpdatesIdentical reports whether an incoming publish carries exactly the

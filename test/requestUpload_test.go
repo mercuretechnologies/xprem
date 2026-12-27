@@ -332,10 +332,10 @@ func TestRequestUploadUrlWithSampleUpdate(t *testing.T) {
 	for i, rec := range ws {
 		assert.Equal(t, 200, rec.Code, "Expected status code 200")
 		// The launch asset and the assets are addressed by content; the config
-		// files stay in the update folder, where the manifest reads them by name.
+		// files wait in .uploads/ until the update is marked as uploaded.
 		expectedFile := filepath.Join(projectRoot, "updates", "test-app-id", "cas", uploadRequests[i].Hash)
 		if path := uploadRequests[i].FilePath; path == "metadata.json" || path == "expoConfig.json" {
-			expectedFile = filepath.Join(projectRoot, "updates", "test-app-id", "DO_NOT_USE", "1", updateIdHeader, path)
+			expectedFile = filepath.Join(projectRoot, "updates", "test-app-id", "DO_NOT_USE", "1", updateIdHeader, ".uploads", path)
 		}
 		if _, err := os.Open(expectedFile); err != nil {
 			assert.Nil(t, err, "Expected no errors when opening uploaded file")
@@ -358,6 +358,10 @@ func TestRequestUploadUrlWithSampleUpdate(t *testing.T) {
 	}
 	require.NotNil(t, lastUpdate, "Expected non-nil")
 	assert.Equal(t, updateIdHeader, lastUpdate.UpdateId, "Expected update ID to match")
+	updateDir := filepath.Join(projectRoot, "updates", "test-app-id", "DO_NOT_USE", "1", updateIdHeader)
+	assert.FileExists(t, filepath.Join(updateDir, "metadata.json"))
+	assert.FileExists(t, filepath.Join(updateDir, "expoConfig.json"))
+	assert.NoDirExists(t, filepath.Join(updateDir, ".uploads"))
 	var markResponse struct {
 		UpdateUUID string `json:"updateUUID"`
 	}
@@ -619,4 +623,85 @@ func TestStatelessDifferentPublishIsAccepted(t *testing.T) {
 
 	second := postRequestUploadUrl(t, "DO_NOT_USE", "1", "android", filepath.Join(fixtures, "expo-static-layout"))
 	assert.Equal(t, http.StatusOK, second.Code)
+}
+
+func TestMarkUpdateAsUploadedTellsAStorageFailureFromAWrongBlob(t *testing.T) {
+	teardown := setup(t)
+	defer teardown()
+	mockExpoForRequestUploadUrlTest("staging")
+	projectRoot, err := findProjectRoot()
+	require.NoError(t, err)
+	base := filepath.Join(projectRoot, "updates")
+	os.Setenv("LOCAL_BUCKET_BASE_PATH", base)
+	sample := filepath.Join(projectRoot, "test", "sample-exports", "bundles-layout")
+
+	// Local mode never stages blobs: write them where a cloud bucket would.
+	upload := func() (updateDir string, staged []string, mark func() *httptest.ResponseRecorder) {
+		w := postRequestUploadUrl(t, "DO_NOT_USE", "1", "android", sample)
+		require.Equal(t, 200, w.Code)
+		var response struct {
+			UpdateId       int64                      `json:"updateId"`
+			UploadRequests []bucket.FileUploadRequest `json:"uploadRequests"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		updateId := strconv.FormatInt(response.UpdateId, 10)
+		updateDir = filepath.Join(base, "test-app-id", "DO_NOT_USE", "1", updateId)
+		for _, request := range response.UploadRequests {
+			content, err := os.ReadFile(filepath.Join(sample, request.FilePath))
+			require.NoError(t, err)
+			if request.FilePath == "metadata.json" || request.FilePath == "expoConfig.json" {
+				key, _, _, err := bucket.ValidateUploadToken(request.Headers[bucket.LocalUploadTokenHeader])
+				require.NoError(t, err)
+				require.NoError(t, bucket.HandleUpload(context.Background(), "test-app-id", key, bytes.NewReader(content)))
+				continue
+			}
+			path := filepath.Join(updateDir, ".uploads", request.Hash)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			require.NoError(t, os.WriteFile(path, content, 0o644))
+			staged = append(staged, path)
+		}
+		require.NotEmpty(t, staged)
+		mark = func() *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("POST", "http://localhost:3000/test-app-id/markUpdateAsUploaded/DO_NOT_USE?platform=android&runtimeVersion=1&updateId="+updateId, nil)
+			r.Header.Set("Authorization", "Bearer expo_test_token")
+			serveThroughRouter(w, r)
+			return w
+		}
+		return updateDir, staged, mark
+	}
+	published := func() *types.Update {
+		lastUpdate, err := testLatestUpdate("test-app-id", "DO_NOT_USE", "1", "android")
+		require.NoError(t, err)
+		return lastUpdate
+	}
+
+	updateDir, staged, mark := upload()
+	require.NoError(t, os.WriteFile(staged[0], []byte("other bytes"), 0o644))
+	w := mark()
+	assert.Equal(t, 400, w.Code)
+	assert.Contains(t, w.Body.String(), "does not match its hash")
+	assert.NoDirExists(t, updateDir, "an upload that is wrong is deleted")
+	assert.Nil(t, published())
+
+	// A directory in place of the staged file exists but cannot be read.
+	updateDir, staged, mark = upload()
+	content, err := os.ReadFile(staged[0])
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(staged[0]))
+	require.NoError(t, os.Mkdir(staged[0], 0o755))
+	w = mark()
+	assert.Equal(t, 500, w.Code)
+	assert.FileExists(t, filepath.Join(updateDir, "metadata.json"), "the update folder is kept")
+	assert.DirExists(t, filepath.Join(updateDir, ".uploads"), "and so is what was staged")
+	assert.Nil(t, published())
+
+	require.NoError(t, os.Remove(staged[0]))
+	require.NoError(t, os.WriteFile(staged[0], content, 0o644))
+	w = mark()
+	assert.Equal(t, 200, w.Code)
+	lastUpdate := published()
+	require.NotNil(t, lastUpdate)
+	assert.Equal(t, filepath.Base(updateDir), lastUpdate.UpdateId)
+	assert.NoDirExists(t, filepath.Join(updateDir, ".uploads"))
 }

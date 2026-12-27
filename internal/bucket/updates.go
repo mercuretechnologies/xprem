@@ -149,11 +149,45 @@ func (u *UpdateStore) PutFile(ctx context.Context, update types.Update, path str
 }
 
 func (u *UpdateStore) PresignPut(ctx context.Context, appId, branch, runtimeVersion, updateId, path string) (*objectstore.UploadRequest, error) {
-	key, err := updateFileKey(types.Update{AppId: appId, Branch: branch, RuntimeVersion: runtimeVersion, UpdateId: updateId}, path)
+	key, err := stagedUploadKey(types.Update{AppId: appId, Branch: branch, RuntimeVersion: runtimeVersion, UpdateId: updateId}, path)
 	if err != nil {
 		return nil, err
 	}
 	return presignUpload(ctx, u.objectStore, u.localUploads, appId, branch, key)
+}
+
+var uploadedConfigFiles = []string{"metadata.json", "expoConfig.json"}
+
+// AcceptUploads copies the staged config files into the update folder.
+func (u *UpdateStore) AcceptUploads(ctx context.Context, update types.Update) error {
+	for _, name := range uploadedConfigFiles {
+		staged, err := stagedUploadKey(update, name)
+		if err != nil {
+			return err
+		}
+		exists, err := u.objectStore.Exists(ctx, staged)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		key, err := updateFileKey(update, name)
+		if err != nil {
+			return err
+		}
+		if err := copyObject(ctx, u.objectStore, staged, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (u *UpdateStore) DiscardUploads(ctx context.Context, update types.Update) error {
+	if err := validateUpdate(&update); err != nil {
+		return err
+	}
+	return u.objectStore.DeletePrefix(ctx, updatePrefix(update.AppId, update.Branch, update.RuntimeVersion, update.UpdateId)+uploadsDir+"/")
 }
 
 func (u *UpdateStore) Delete(ctx context.Context, appId, branch, runtimeVersion, updateId string) error {
@@ -164,7 +198,8 @@ func (u *UpdateStore) Delete(ctx context.Context, appId, branch, runtimeVersion,
 }
 
 // CreateFrom copies an update's files into a new update id, leaving out the
-// markers the new update earns on its own: .check and update-metadata.json.
+// markers the new update earns on its own, .check and update-metadata.json,
+// and anything still staged.
 func (u *UpdateStore) CreateFrom(ctx context.Context, previousUpdate *types.Update, newUpdateId string) (*types.Update, error) {
 	if err := validateUpdate(previousUpdate); err != nil {
 		return nil, err
@@ -187,13 +222,11 @@ func (u *UpdateStore) CreateFrom(ctx context.Context, previousUpdate *types.Upda
 	g.SetLimit(runtime.NumCPU())
 	for _, key := range keys {
 		relative := strings.TrimPrefix(key, sourcePrefix)
-		if relative == "update-metadata.json" || relative == ".check" {
+		if relative == "update-metadata.json" || relative == ".check" || strings.HasPrefix(relative, uploadsDir+"/") {
 			continue
 		}
 		g.Go(func() error {
-			copyCtx, cancel := context.WithTimeout(ctx, createFromCopyTimeout)
-			defer cancel()
-			return u.objectStore.Copy(copyCtx, key, targetPrefix+relative)
+			return copyObject(ctx, u.objectStore, key, targetPrefix+relative)
 		})
 	}
 	if err := g.Wait(); err != nil {

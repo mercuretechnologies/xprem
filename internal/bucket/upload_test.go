@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"xprem/internal/types"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,8 @@ func TestLocalUploadTokenGrantsOneKey(t *testing.T) {
 	localUploadEnv(t)
 	b := GetBucket()
 
-	blob, err := b.BlobStore.PresignPut(context.Background(), "app-1", testBlobHash, "production")
+	update := types.Update{AppId: "app-1", Branch: "production", RuntimeVersion: "1.0.0", UpdateId: "17"}
+	blob, err := b.BlobStore.PresignPut(context.Background(), update, testBlobHash)
 	require.NoError(t, err)
 	parsed, err := url.Parse(blob.URL)
 	require.NoError(t, err)
@@ -61,7 +63,7 @@ func TestLocalUploadTokenGrantsOneKey(t *testing.T) {
 	require.NoError(t, err)
 	key, _, branch, err = ValidateUploadToken(file.Headers[LocalUploadTokenHeader])
 	require.NoError(t, err)
-	assert.Equal(t, "app-1/main/1.0.0/17/bundle.js", key)
+	assert.Equal(t, "app-1/main/1.0.0/17/.uploads/bundle.js", key, "update folder files are staged")
 	assert.Equal(t, "main", branch)
 	assert.NotEqual(t, blob.Headers[LocalUploadTokenHeader], file.Headers[LocalUploadTokenHeader], "each file has its own grant")
 }
