@@ -2,9 +2,12 @@ package services
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"xprem/internal/bucket"
+	"xprem/internal/types"
+	update2 "xprem/internal/update"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,4 +104,69 @@ func TestRequestUploadURLs_FirstPublishSkipsDedup(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{launchAssetPath, "metadata.json", "assets/aaa"}, requestedFilePaths(resp))
+}
+
+func TestRequestUploadURLs_SkipsAStoredBlobListedUnderARepeatedPath(t *testing.T) {
+	svc, h := newDedupTestHarness(t)
+	ctx := context.Background()
+
+	stored := hashedUpload("assets/stored")
+	storeBlob(t, h.appId, stored)
+	repeated := stored
+	repeated.Path = "assets/new"
+
+	params := publishParams(h, append(hashedUploads("metadata.json", "assets/new"), repeated))
+	params.BranchName = "preview"
+	resp, err := svc.RequestUploadURLs(ctx, params)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{launchAssetPath, "metadata.json", "assets/new"}, requestedFilePaths(resp))
+	for _, request := range resp.UploadRequests {
+		assert.NotEqual(t, stored.Hash, request.Hash)
+	}
+}
+
+func TestProcessUploadedUpdate_ALateUploadDoesNotChangeThePublishedUpdate(t *testing.T) {
+	svc, h := newDedupTestHarness(t)
+	ctx := context.Background()
+
+	params := publishParams(h, publishFiles(launchAssetPath))
+	resp, err := svc.RequestUploadURLs(ctx, params)
+	require.NoError(t, err)
+	content := map[string]string{
+		"metadata.json":   `{"version":0,"bundler":"metro","fileMetadata":{"ios":{"bundle":"bundles/launch.hbc","assets":[]}}}`,
+		"expoConfig.json": `{"name":"published"}`,
+		launchAssetPath:   launchAssetPath,
+	}
+	upload := func(path, body string) {
+		t.Helper()
+		for _, request := range resp.UploadRequests {
+			if request.FilePath != path {
+				continue
+			}
+			key, _, _, err := bucket.ValidateUploadToken(request.Headers[bucket.LocalUploadTokenHeader])
+			require.NoError(t, err)
+			require.NoError(t, bucket.HandleUpload(ctx, h.appId, key, strings.NewReader(body)))
+			return
+		}
+		t.Fatalf("no upload request for %s", path)
+	}
+	for path, body := range content {
+		upload(path, body)
+	}
+	update, err := h.updateRepo.GetUpdate(ctx, h.appId, "main", "1", strconv.FormatInt(resp.UpdateID, 10))
+	require.NoError(t, err)
+	process := ProcessUpdateParams{AppID: h.appId, BranchName: "main", RuntimeVersion: "1", UpdateID: update.UpdateId, Platform: types.PlatformIOS}
+	_, err = svc.ProcessUploadedUpdate(ctx, process)
+	require.NoError(t, err)
+
+	upload("expoConfig.json", `{"name":"changed after the publish"}`)
+	published, err := update2.GetExpoConfig(ctx, *update)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"published"}`, string(published))
+
+	_, err = svc.ProcessUploadedUpdate(ctx, process)
+	require.NoError(t, err)
+	published, err = update2.GetExpoConfig(ctx, *update)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"published"}`, string(published))
 }

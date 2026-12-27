@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"xprem/internal/secretcache"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,20 +139,123 @@ func TestFetchSecretSharesOneReadPerVersion(t *testing.T) {
 	}
 }
 
-func TestForgetSecretMakesTheNextFetchReadAgain(t *testing.T) {
-	const versionName = "projects/p/secrets/xprem-public/versions/latest"
-	var current atomic.Value
-	current.Store("first version")
+// expireSecretsAtOnce makes every known secret due for a refresh. The channel
+// gets one value per finished read: a test receives the ones of the refreshes
+// it started, so that none outlives it.
+func expireSecretsAtOnce(t *testing.T) <-chan struct{} {
+	t.Helper()
+	reads := make(chan struct{}, 10)
+	previous := secretCache
+	secretCache = secretcache.New(0, func(versionName string) (string, error) {
+		defer func() { reads <- struct{}{} }()
+		return readSecret(versionName)
+	}, secretReadIsTransient)
+	t.Cleanup(func() { secretCache = previous })
+	return reads
+}
+
+func writeSecretManagerError(w http.ResponseWriter, status int) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": status}})
+}
+
+func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
+	var failing atomic.Bool
 	useFakeSecretManager(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeSecretPayload(w, current.Load().(string))
+		if failing.Load() {
+			writeSecretManagerError(w, http.StatusServiceUnavailable)
+			return
+		}
+		writeSecretPayload(w, "old")
+	})
+	reads := expireSecretsAtOnce(t)
+	assert.Equal(t, "old", FetchSecret(testVersionName))
+	<-reads
+
+	failing.Store(true)
+	assert.Equal(t, "old", FetchSecret(testVersionName))
+	<-reads
+	// Long enough for the outcome of that refresh to be in place.
+	for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		assert.Equal(t, "old", FetchSecret(testVersionName))
+	}
+}
+
+func TestFetchSecretDropsTheLastValueWhenAccessIsDenied(t *testing.T) {
+	var denied atomic.Bool
+	useFakeSecretManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		if denied.Load() {
+			writeSecretManagerError(w, http.StatusForbidden)
+			return
+		}
+		writeSecretPayload(w, "old")
+	})
+	reads := expireSecretsAtOnce(t)
+	assert.Equal(t, "old", FetchSecret(testVersionName))
+	<-reads
+
+	// The call that starts the refresh is still served.
+	denied.Store(true)
+	assert.Equal(t, "old", FetchSecret(testVersionName))
+	<-reads
+	assert.Eventually(t, func() bool { return FetchSecret(testVersionName) == "" }, 5*time.Second, time.Millisecond)
+}
+
+func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
+	answers := map[string]struct {
+		handler   http.HandlerFunc
+		transient bool
+	}{
+		"server error": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretManagerError(w, http.StatusServiceUnavailable)
+		}, true},
+		"throttling": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretManagerError(w, http.StatusTooManyRequests)
+		}, true},
+		"connection closed": {func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if assert.NoError(t, err) {
+				_ = conn.Close()
+			}
+		}, true},
+		"access denied": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretManagerError(w, http.StatusForbidden)
+		}, false},
+		"version deleted": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretManagerError(w, http.StatusNotFound)
+		}, false},
+		"no payload": {func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": testVersionName})
+		}, false},
+		"empty answer": {func(http.ResponseWriter, *http.Request) {}, false},
+	}
+	for name, answer := range answers {
+		t.Run(name, func(t *testing.T) {
+			service := newFakeSecretManager(t, answer.handler)
+
+			_, err := accessSecretVersion(context.Background(), service, testVersionName)
+			assert.Error(t, err)
+			assert.Equal(t, answer.transient, secretReadIsTransient(err), "%v", err)
+		})
+	}
+
+	t.Run("no answer in time", func(t *testing.T) {
+		release := make(chan struct{})
+		service := newFakeSecretManager(t, func(http.ResponseWriter, *http.Request) { <-release })
+		defer close(release)
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+
+		_, err := accessSecretVersion(ctx, service, testVersionName)
+		assert.True(t, secretReadIsTransient(err), "%v", err)
 	})
 
-	require.Equal(t, "first version", FetchSecret(versionName))
+	t.Run("no connection", func(t *testing.T) {
+		service, err := secretmanager.NewService(context.Background(),
+			option.WithEndpoint("http://127.0.0.1:1"), option.WithoutAuthentication())
+		require.NoError(t, err)
 
-	// "latest" now points at a new version, but the read is still cached.
-	current.Store("second version")
-	require.Equal(t, "first version", FetchSecret(versionName))
-
-	ForgetSecret(versionName)
-	assert.Equal(t, "second version", FetchSecret(versionName))
+		_, err = accessSecretVersion(context.Background(), service, testVersionName)
+		assert.True(t, secretReadIsTransient(err), "%v", err)
+	})
 }

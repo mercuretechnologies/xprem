@@ -128,23 +128,20 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 	case config.KeysModeGCPSM:
 		// The keys can't be changed after creation, so an unreadable secret
 		// or two secrets that are not one key pair would leave an app that
-		// fails every signature for good.
-		probe := config.AppConfig{Id: appId.String(), Keys: keysConfig}
-		publicKey := keyStore.GetPublicExpoKey(probe)
-		if publicKey == "" {
+		// fails every signature for good. Both are read from Secret Manager
+		// now: a value read earlier, which another app on the same secret may
+		// still be using, proves nothing.
+		publicKey, err := gcp.FetchFreshSecret(keysConfig.PublicSecretVersionName)
+		if err != nil || publicKey == "" {
 			return "", validation.Errorf("keysConfig.publicSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PublicSecretVersionName)
 		}
-		privateKey := keyStore.GetPrivateExpoKey(probe)
-		if privateKey == "" {
+		privateKey, err := gcp.FetchFreshSecret(keysConfig.PrivateSecretVersionName)
+		if err != nil || privateKey == "" {
 			return "", validation.Errorf("keysConfig.privateSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PrivateSecretVersionName)
 		}
 		if err := checkSecretKeyPair(keysConfig, publicKey, privateKey); err != nil {
-			// Reads are cached: without this, a retry made right after the
-			// secrets are corrected would check these same values again.
-			gcp.ForgetSecret(keysConfig.PublicSecretVersionName)
-			gcp.ForgetSecret(keysConfig.PrivateSecretVersionName)
 			return "", err
 		}
 		params.GcpSecretVersionNamePublic = &keysConfig.PublicSecretVersionName

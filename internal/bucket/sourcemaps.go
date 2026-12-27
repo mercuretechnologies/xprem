@@ -2,6 +2,7 @@ package bucket
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"xprem/config"
@@ -122,15 +123,44 @@ func (s *SourcemapStore) Put(ctx context.Context, appId, hash string, body io.Re
 	return s.objectStore.Put(ctx, key, newHashCheckedReader(body, hash))
 }
 
-// PresignPut takes the branch the bundle is published under, which is what
-// scoped API keys are judged against on the upload route.
-func (s *SourcemapStore) PresignPut(ctx context.Context, appId, hash, branch string) (*objectstore.UploadRequest, error) {
-	key, err := s.key(appId, hash)
+func (s *SourcemapStore) stagedKey(update types.Update, hash string) (string, error) {
+	if err := validateUpdate(&update); err != nil {
+		return "", err
+	}
+	if err := ValidateBlobHash(hash); err != nil {
+		return "", err
+	}
+	return sourcemapsDir + "/" + update.AppId + "/" + uploadsDir + "/" + update.Branch + "/" + update.RuntimeVersion + "/" + update.UpdateId + "/" + hash + ".map", nil
+}
+
+func (s *SourcemapStore) PresignPut(ctx context.Context, update types.Update, hash string) (*objectstore.UploadRequest, error) {
+	key, err := s.key(update.AppId, hash)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateBranch(branch); err != nil {
+	if err := validateBranch(update.Branch); err != nil {
 		return nil, err
 	}
-	return presignUpload(ctx, s.objectStore, s.localUploads, appId, branch, key)
+	if !s.localUploads {
+		if key, err = s.stagedKey(update, hash); err != nil {
+			return nil, err
+		}
+	}
+	return presignUpload(ctx, s.objectStore, s.localUploads, update.AppId, update.Branch, key)
+}
+
+func (s *SourcemapStore) Promote(ctx context.Context, update types.Update, hash string) error {
+	key, err := s.key(update.AppId, hash)
+	if err != nil {
+		return err
+	}
+	staged, err := s.stagedKey(update, hash)
+	if err != nil {
+		return err
+	}
+	err = promoteUpload(ctx, s.objectStore, staged, key, hash)
+	if err == nil || errors.Is(err, ErrBlobHashMismatch) {
+		_ = s.objectStore.Delete(ctx, staged)
+	}
+	return err
 }

@@ -25,10 +25,13 @@ type PatchStore interface {
 type SourcemapStore interface {
 	Exists(ctx context.Context, appId, hash string) (bool, error)
 	Put(ctx context.Context, appId, hash string, body io.Reader) error
-	PresignPut(ctx context.Context, appId, hash, branch string) (*objectstore.UploadRequest, error)
+	PresignPut(ctx context.Context, update types.Update, hash string) (*objectstore.UploadRequest, error)
+	Promote(ctx context.Context, update types.Update, hash string) error
 }
 
 type UpdateStore interface {
+	AcceptUploads(ctx context.Context, update types.Update) error
+	DiscardUploads(ctx context.Context, update types.Update) error
 	Delete(ctx context.Context, appId, branch, runtimeVersion, updateId string) error
 	CreateFrom(ctx context.Context, previousUpdate *types.Update, newUpdateId string) (*types.Update, error)
 }

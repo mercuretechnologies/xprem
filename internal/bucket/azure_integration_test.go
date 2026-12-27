@@ -118,7 +118,9 @@ func TestAzuriteSASUploadRequiresBlockBlobHeader(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 
 	update := types.Update{AppId: "app-1", Branch: "production", RuntimeVersion: "1", UpdateId: "1674170951"}
-	file, err := b.UpdateStore.GetFile(context.Background(), update, "bundles/android.js")
+	staged, err := stagedUploadKey(update, "bundles/android.js")
+	require.NoError(t, err)
+	file, err := b.ObjectStore.Get(context.Background(), staged)
 	require.NoError(t, err)
 	require.NotNil(t, file)
 	content, err := io.ReadAll(file.Reader)
@@ -176,4 +178,42 @@ func TestAzuriteDeleteUpdate(t *testing.T) {
 	kept, err := b.UpdateStore.GetFile(context.Background(), sibling, "bundles/android.js")
 	require.NoError(t, err)
 	assert.NotNil(t, kept)
+}
+
+func TestAzuriteUploadURLCannotChangeAStoredBlob(t *testing.T) {
+	b := setupAzuriteBucket(t)
+	ctx := context.Background()
+	update := types.Update{AppId: "app-1", Branch: "preview", RuntimeVersion: "1", UpdateId: "1674170951"}
+	hash := blobHash([]byte("bundle bytes"))
+	upload, err := b.BlobStore.PresignPut(ctx, update, hash)
+	require.NoError(t, err)
+	put := func(body string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPut, upload.URL, strings.NewReader(body))
+		require.NoError(t, err)
+		for name, value := range upload.Headers {
+			req.Header.Set(name, value)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+	}
+
+	put("other bytes")
+	require.ErrorIs(t, b.BlobStore.Promote(ctx, update, hash), ErrBlobHashMismatch)
+	exists, err := b.BlobStore.Exists(ctx, "app-1", hash)
+	require.NoError(t, err)
+	assert.False(t, exists)
+
+	put("bundle bytes")
+	require.NoError(t, b.BlobStore.Promote(ctx, update, hash))
+	exists, err = b.BlobStore.Exists(ctx, "app-1", hash)
+	require.NoError(t, err)
+	assert.True(t, exists, "a blob whose copy succeeded is there")
+	put("written later")
+	assert.Equal(t, "bundle bytes", readBlob(t, b, "app-1", hash))
+	keys, err := b.ObjectStore.List(ctx, "app-1/"+casDir+"/")
+	require.NoError(t, err)
+	assert.Equal(t, []string{BlobObjectKey("app-1", hash)}, keys, "the copy that was hashed is deleted")
 }
