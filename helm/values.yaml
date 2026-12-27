@@ -195,8 +195,10 @@ environment:
     required:
       - key: "storageMode"
         is: "gcs"
+  # Also read by gcp-secret-manager app keys, whatever the storage mode.
   - name: "GOOGLE_APPLICATION_CREDENTIALS_B64"
     value: ""
+    enabled: true
     required:
       - key: "storageMode"
         is: "gcs"

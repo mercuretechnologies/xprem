@@ -21,6 +21,17 @@ Notwithstanding the foregoing, you may copy and modify the Software for
 development and testing purposes, without requiring a subscription or license
 key.
 
+Free production use. Some features of the Software operate without a license
+key (for example Expo Observe, including update health, logs and performance
+metrics). You may use those features in production, free of charge and without
+a subscription or license key. This permission does not extend to any build of
+the Software that adds or substitutes for a feature the Software otherwise
+makes available only with a license key (for example single sign-on,
+role-based access control, audit logging, API token restrictions, branch
+protection, custom attributes, or error tracking), whether that addition or
+substitution is made by modifying the Software or the MIT-licensed code
+distributed with it.
+
 You are not granted any other rights beyond what is expressly stated herein.
 Subject to the foregoing, it is forbidden to copy, merge, publish, distribute,
 sublicense, and/or sell the Software.

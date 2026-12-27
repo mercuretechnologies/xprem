@@ -26,7 +26,12 @@ import {
   cacheOptionsFor,
   deliveryOptionsFor,
 } from '../../lib/serverConfig/choices';
-import { isPlaceholder, parseEnvFile, renderEnvFile } from '../../lib/serverConfig/envCatalog';
+import {
+  isPlaceholder,
+  parseEnvFile,
+  placeholdersToFill,
+  renderEnvFile,
+} from '../../lib/serverConfig/envCatalog';
 import {
   HELM_SECRETS_FILE,
   extractSecretEnv,
@@ -804,12 +809,10 @@ export default class ServerInit extends Command {
     }
 
     Log.succeed(`Wrote ${chalk.bold(writtenLabel)}`);
-    const placeholders = new Set(content.match(/<[^>\n]+>/g) ?? []);
-    if (placeholders.size > 0) {
+    const placeholders = placeholdersToFill(content);
+    if (placeholders.length > 0) {
       Log.withInfo(
-        `${placeholders.size} placeholder(s) left to fill: ${chalk.dim(
-          [...placeholders].join(', ')
-        )}`
+        `${placeholders.length} placeholder(s) left to fill: ${chalk.dim(placeholders.join(', '))}`
       );
     }
     if (existingMasterKey.key) {

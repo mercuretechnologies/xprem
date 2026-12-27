@@ -35,6 +35,14 @@ export EOO_TOKEN=eoo_your_api_key
 npx eoas publish --branch production
 ```
 
+From PowerShell, use the same settings in the current session.
+
+```powershell
+$env:RELEASE_CHANNEL = 'production'
+$env:EOO_TOKEN = 'eoo_your_api_key'
+npx eoas publish --branch production
+```
+
 - `--branch` is required and is the **only** thing that selects the branch.
 - `RELEASE_CHANNEL` does not select the branch; it is passed into app config / `expo export` so the JS bundle is built for that channel.
 - Runtime version must match the native build exactly or the update is silently not delivered. Prefer a fixed `runtimeVersion` in app config. Re-read the live page before recommending Expo's fingerprint policy.
