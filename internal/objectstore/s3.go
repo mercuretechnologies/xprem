@@ -110,19 +110,27 @@ func (s *s3Store) DeletePrefix(ctx context.Context, prefix string) error {
 		return err
 	}
 	const batchSize = 1000
+	var refused []s3types.Error
 	for start := 0; start < len(keys); start += batchSize {
 		end := min(start+batchSize, len(keys))
 		objects := make([]s3types.ObjectIdentifier, 0, end-start)
 		for _, key := range keys[start:end] {
 			objects = append(objects, s3types.ObjectIdentifier{Key: awssdk.String(key)})
 		}
-		_, err := client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+		out, err := client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: awssdk.String(s.bucket),
 			Delete: &s3types.Delete{Objects: objects, Quiet: awssdk.Bool(true)},
 		})
 		if err != nil {
 			return fmt.Errorf("DeleteObjects error: %w", err)
 		}
+		// A 200 response still lists the keys S3 did not delete.
+		refused = append(refused, out.Errors...)
+	}
+	if len(refused) > 0 {
+		first := refused[0]
+		return fmt.Errorf("DeleteObjects error: %d of %d objects not deleted, first %s: %s: %s",
+			len(refused), len(keys), awssdk.ToString(first.Key), awssdk.ToString(first.Code), awssdk.ToString(first.Message))
 	}
 	return nil
 }
