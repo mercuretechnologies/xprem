@@ -53,8 +53,7 @@ func RotatedCertificate(app config.AppConfig, keyID string) (string, error) {
 
 func SecretKeyPair(app config.AppConfig, keyID string) (public, private string, err error) {
 	publicName, privateName := SecretNames(app, keyID)
-	// The memo may predate a rotated key. The main key keeps it: a failed fresh
-	// read forgets the value, and aws.FetchSecret then exits.
+	// The memo may predate a rotated key.
 	fresh := keyID != config.MainSigningKeyID
 	if public, err = ReadSecret(app.Keys.Mode, publicName, fresh); err != nil {
 		return "", "", err

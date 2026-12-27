@@ -30,8 +30,8 @@ import (
 )
 
 // UseAWSSecrets points the AWS SDK at a fake Secrets Manager. The returned
-// function gives a secret its value. Names must be new to the process: the
-// values read are memoized.
+// function gives a secret its value, or removes it when empty. Names must be
+// new to the process: the values read are memoized.
 func UseAWSSecrets(t *testing.T) (set func(name, value string)) {
 	t.Helper()
 	var mu sync.Mutex
@@ -40,10 +40,10 @@ func UseAWSSecrets(t *testing.T) (set func(name, value string)) {
 		var request struct{ SecretId string }
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		mu.Lock()
-		value, known := values[request.SecretId]
+		value := values[request.SecretId]
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
-		if !known {
+		if value == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"__type": "ResourceNotFoundException"})
 			return
