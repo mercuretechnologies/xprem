@@ -38,11 +38,16 @@ func (s *azureStore) Exists(ctx context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, err := containerClient.NewBlobClient(key).GetProperties(ctx, nil); err != nil {
+	properties, err := containerClient.NewBlobClient(key).GetProperties(ctx, nil)
+	if err != nil {
 		if bloberror.HasCode(err, bloberror.BlobNotFound) {
 			return false, nil
 		}
 		return false, fmt.Errorf("GetProperties error: %w", err)
+	}
+	// Azure creates the destination of a copy, empty, when the copy starts.
+	if properties.CopyStatus != nil && *properties.CopyStatus != blob.CopyStatusTypeSuccess {
+		return false, nil
 	}
 	return true, nil
 }

@@ -12,6 +12,7 @@ import (
 	"xprem/internal/helpers"
 	"xprem/internal/keyStore"
 	"xprem/internal/providers/expo"
+	"xprem/internal/providers/gcp"
 	"xprem/internal/repository"
 	"xprem/internal/validation"
 
@@ -62,8 +63,8 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 	}
 	// Apps are only ever created through the control plane, the bucket repository
 	// rejects InsertApp, so creation always happens at runtime, from the
-	// dashboard (database, aws-secrets-manager) or the API (which also takes
-	// gcp-secret-manager). Neither legacy mode can carry usable key material
+	// dashboard, which offers database, aws-secrets-manager and
+	// gcp-secret-manager. Neither legacy mode can carry usable key material
 	// for a new app: local key paths would have to already exist on every
 	// replica and cannot be provisioned from the UI, and the apps table has no
 	// column for an inline b64 key, so an environment-mode app would persist
@@ -127,15 +128,22 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 
 	case config.KeysModeGCPSM:
 		// The keys can't be changed after creation, so an unreadable secret
-		// would leave an app that fails every signature for good.
-		probe := config.AppConfig{Id: appId.String(), Keys: keysConfig}
-		if keyStore.GetPublicExpoKey(probe) == "" {
+		// or two secrets that are not one key pair would leave an app that
+		// fails every signature for good. Both are read from Secret Manager
+		// now: a value read earlier, which another app on the same secret may
+		// still be using, proves nothing.
+		publicKey, err := gcp.FetchFreshSecret(keysConfig.PublicSecretVersionName)
+		if err != nil || publicKey == "" {
 			return "", validation.Errorf("keysConfig.publicSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PublicSecretVersionName)
 		}
-		if keyStore.GetPrivateExpoKey(probe) == "" {
+		privateKey, err := gcp.FetchFreshSecret(keysConfig.PrivateSecretVersionName)
+		if err != nil || privateKey == "" {
 			return "", validation.Errorf("keysConfig.privateSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PrivateSecretVersionName)
+		}
+		if err := checkSecretKeyPair(keysConfig, publicKey, privateKey); err != nil {
+			return "", err
 		}
 		params.GcpSecretVersionNamePublic = &keysConfig.PublicSecretVersionName
 		params.GcpSecretVersionNamePrivate = &keysConfig.PrivateSecretVersionName
@@ -157,6 +165,28 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 		Metadata:      map[string]any{"keys_mode": modeStr},
 	})
 	return insertedAppId, nil
+}
+
+// checkSecretKeyPair refuses two readable secrets that are not one RSA key
+// pair: swapped fields, a value that is not a PEM key, or two unrelated keys.
+// Such an app would be created, then fail its signatures or hand out a
+// certificate that verifies none of them.
+func checkSecretKeyPair(keysConfig config.KeysConfig, publicKeyPEM, privateKeyPEM string) error {
+	publicKey, err := crypto.ParseRSAPublicKeyPEM(publicKeyPEM)
+	if err != nil {
+		return validation.Errorf("keysConfig.publicSecretVersionName",
+			"secret %q is not a PEM-encoded RSA public key", keysConfig.PublicSecretVersionName)
+	}
+	privateKey, err := crypto.ParseRSAPrivateKeyPEM(privateKeyPEM)
+	if err != nil {
+		return validation.Errorf("keysConfig.privateSecretVersionName",
+			"secret %q is not a PEM-encoded RSA private key", keysConfig.PrivateSecretVersionName)
+	}
+	if !privateKey.PublicKey.Equal(publicKey) {
+		return validation.Errorf("keysConfig", "the public key in secret %q does not match the private key in secret %q",
+			keysConfig.PublicSecretVersionName, keysConfig.PrivateSecretVersionName)
+	}
+	return nil
 }
 
 func (s *AppService) DeleteApp(ctx context.Context, app config.AppConfig) error {

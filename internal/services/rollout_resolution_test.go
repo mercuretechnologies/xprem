@@ -677,6 +677,10 @@ func (fakePatchStore) DeleteBranch(context.Context, string, string) error { retu
 
 type fakeUpdateStore struct{}
 
+func (fakeUpdateStore) AcceptUploads(context.Context, types.Update) error { return nil }
+
+func (fakeUpdateStore) DiscardUploads(context.Context, types.Update) error { return nil }
+
 func (fakeUpdateStore) Delete(context.Context, string, string, string, string) error { return nil }
 
 func (fakeUpdateStore) CreateFrom(_ context.Context, previousUpdate *types.Update, newUpdateId string) (*types.Update, error) {

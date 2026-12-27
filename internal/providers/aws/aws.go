@@ -2,13 +2,16 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
 	"time"
 	"xprem/config"
+	"xprem/internal/secretcache"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -60,55 +63,61 @@ func applyS3ClientOptions(o *s3.Options) {
 	o.UsePathStyle = config.GetEnv("AWS_S3_FORCE_PATH_STYLE") == "true"
 }
 
-// Process-local only: secret values must never reach the shared cache. The
-// TTL bounds how long a rotated secret keeps being served.
-var (
-	secretCache   sync.Map
-	secretCacheMu sync.Mutex
-)
+// See secretcache for how long a value is served, and what happens while
+// Secrets Manager does not answer.
+var secretCache = secretcache.New(secretCacheTTL, readSecret, secretReadIsTransient)
 
 const secretCacheTTL = 5 * time.Minute
 
-type cachedSecret struct {
-	value     string
-	fetchedAt time.Time
-}
+// A variable so that tests can shorten it.
+var secretAccessTimeout = 10 * time.Second
 
 // FetchSecret reads one Secrets Manager secret, memoized for secretCacheTTL:
 // signing paths call it per request.
+//
+// A failed read exits the process, except a slow one, and only when no value
+// is known: the refresh of a known value never exits.
 func FetchSecret(secretName string) string {
-	if entry, ok := secretCache.Load(secretName); ok {
-		if cached := entry.(cachedSecret); time.Since(cached.fetchedAt) < secretCacheTTL {
-			return cached.value
-		}
+	value, err := secretCache.Get(secretName)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// A slow read is not worth exiting for: the next call reads again.
+		return ""
 	}
-	// One flight per expired secret; concurrent callers wait and reuse it.
-	secretCacheMu.Lock()
-	defer secretCacheMu.Unlock()
-	if entry, ok := secretCache.Load(secretName); ok {
-		if cached := entry.(cachedSecret); time.Since(cached.fetchedAt) < secretCacheTTL {
-			return cached.value
-		}
-	}
-
-	cfg, err := awsconfig.LoadDefaultConfig(context.TODO())
 	if err != nil {
-		log.Fatalf("Failed to load AWS configuration: %v", err)
+		log.Fatalf("Failed to retrieve secret %s: %v", secretName, err)
+	}
+	return value
+}
+
+func readSecret(secretName string) (string, error) {
+	// No deadline here: it would turn a slow metadata lookup, which the SDK
+	// bounds by itself and ignores when it fails, into a failed read.
+	cfg, err := awsconfig.LoadDefaultConfig(context.Background())
+	if err != nil {
+		return "", fmt.Errorf("error loading AWS configuration: %w", err)
 	}
 
 	client := secretsmanager.NewFromConfig(cfg)
 
-	resp, err := client.GetSecretValue(context.TODO(), &secretsmanager.GetSecretValueInput{
+	// Bounded: every caller of an unknown secret waits on this one read.
+	ctx, cancel := context.WithTimeout(context.Background(), secretAccessTimeout)
+	defer cancel()
+
+	resp, err := client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: awssdk.String(secretName),
 	})
 	if err != nil {
-		log.Fatalf("Failed to retrieve secret %s: %v", secretName, err)
+		return "", err
 	}
-
 	if resp.SecretString == nil {
-		log.Fatalf("Secret %s has no SecretString", secretName)
+		return "", errors.New("the secret has no SecretString")
 	}
+	return *resp.SecretString, nil
+}
 
-	secretCache.Store(secretName, cachedSecret{value: *resp.SecretString, fetchedAt: time.Now()})
-	return *resp.SecretString
+// secretReadIsTransient reports a failure known to be an outage: a read that
+// timed out, or one the SDK itself retries (no connection, a 5xx answer,
+// throttling). Access denied or a deleted secret are answers, not outages.
+func secretReadIsTransient(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || retry.NewStandard().IsErrorRetryable(err)
 }

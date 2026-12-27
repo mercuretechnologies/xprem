@@ -17,6 +17,7 @@ import (
 	"xprem/internal/providers/expo"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 )
 
 const LocalUploadTokenHeader = "local-upload-token"
@@ -134,6 +135,50 @@ func HandleUpload(ctx context.Context, appId, key string, body io.Reader) error 
 		body = newHashCheckedReader(body, strings.TrimPrefix(key, appId+"/"+casDir+"/"))
 	}
 	return GetBucket().ObjectStore.Put(ctx, key, body)
+}
+
+var ErrUploadMissing = errors.New("upload not found")
+
+// promoteUpload stores a staged upload at final once its bytes match hash. The
+// staged key can still be written through its upload URL, so the bytes are
+// hashed on a private copy, and that copy is the one stored.
+func promoteUpload(ctx context.Context, objectStore objectstore.Store, staged, final, hash string) error {
+	pending := final + ".pending-" + uuid.NewString()
+	defer func() { _ = objectStore.Delete(context.WithoutCancel(ctx), pending) }()
+	if err := copyObject(ctx, objectStore, staged, pending); err != nil {
+		if exists, existsErr := objectStore.Exists(ctx, staged); existsErr != nil || exists {
+			return err
+		}
+		// A concurrent call for the same update may have just stored it.
+		if stored, storedErr := objectStore.Exists(ctx, final); storedErr == nil && stored {
+			return nil
+		}
+		return ErrUploadMissing
+	}
+	if err := checkObjectHash(ctx, objectStore, pending, hash); err != nil {
+		return err
+	}
+	if err := copyObject(ctx, objectStore, pending, final); err != nil {
+		// Another update may be storing the same blob at the same time.
+		if checkObjectHash(ctx, objectStore, final, hash) == nil {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func checkObjectHash(ctx context.Context, objectStore objectstore.Store, key, hash string) error {
+	file, err := objectStore.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	if file == nil {
+		return ErrUploadMissing
+	}
+	defer file.Reader.Close()
+	_, err = io.Copy(io.Discard, newHashCheckedReader(file.Reader, hash))
+	return err
 }
 
 type hashCheckedReader struct {

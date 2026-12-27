@@ -19,6 +19,7 @@ const (
 	casDir         = "cas"
 	bsDiffDir      = "bsdiff"
 	sourcemapsDir  = "sourcemaps"
+	uploadsDir     = ".uploads"
 	blobHashLength = 43
 )
 
@@ -123,6 +124,15 @@ func ReservedBranchName(branch string) bool {
 
 func updatePrefix(appId, branch, runtimeVersion, updateId string) string {
 	return appId + "/" + branch + "/" + runtimeVersion + "/" + updateId + "/"
+}
+
+// stagedUploadKey is where upload URLs write. They stay usable after the
+// publish, so they must never name a key that is served.
+func stagedUploadKey(update types.Update, path string) (string, error) {
+	if err := validateRelativePath("assetPath", path); err != nil {
+		return "", err
+	}
+	return updateFileKey(update, uploadsDir+"/"+path)
 }
 
 // BlobObjectKey is {appId}/cas/{hash}, without the bucket key prefix.

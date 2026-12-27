@@ -47,15 +47,32 @@ func (b *BlobStore) Put(ctx context.Context, appId, hash string, body io.Reader)
 	return b.objectStore.Put(ctx, key, body)
 }
 
-// PresignPut takes the branch the blob is published under, which is what
-// scoped API keys are judged against on the upload route.
-func (b *BlobStore) PresignPut(ctx context.Context, appId, hash, branch string) (*objectstore.UploadRequest, error) {
-	key, err := b.key(appId, hash)
+// PresignPut never names cas/ on a cloud store: nothing hashes the bytes until
+// Promote. A local upload goes through the server, which hashes it on the way in.
+func (b *BlobStore) PresignPut(ctx context.Context, update types.Update, hash string) (*objectstore.UploadRequest, error) {
+	key, err := b.key(update.AppId, hash)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateBranch(branch); err != nil {
+	if err := validateBranch(update.Branch); err != nil {
 		return nil, err
 	}
-	return presignUpload(ctx, b.objectStore, b.localUploads, appId, branch, key)
+	if !b.localUploads {
+		if key, err = stagedUploadKey(update, hash); err != nil {
+			return nil, err
+		}
+	}
+	return presignUpload(ctx, b.objectStore, b.localUploads, update.AppId, update.Branch, key)
+}
+
+func (b *BlobStore) Promote(ctx context.Context, update types.Update, hash string) error {
+	key, err := b.key(update.AppId, hash)
+	if err != nil {
+		return err
+	}
+	staged, err := stagedUploadKey(update, hash)
+	if err != nil {
+		return err
+	}
+	return promoteUpload(ctx, b.objectStore, staged, key, hash)
 }

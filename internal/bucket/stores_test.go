@@ -59,7 +59,9 @@ func TestBlobsRoundTrip(t *testing.T) {
 
 	_, err = b.BlobStore.Exists(ctx, "app-1", "not-a-hash")
 	assert.Error(t, err)
-	_, err = b.BlobStore.PresignPut(ctx, "app-1", testBlobHash, casDir)
+	reserved := validUpdate()
+	reserved.Branch = casDir
+	_, err = b.BlobStore.PresignPut(ctx, reserved, testBlobHash)
 	assert.ErrorContains(t, err, "reserved")
 }
 

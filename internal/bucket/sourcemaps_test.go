@@ -88,7 +88,8 @@ func TestSourcemapUploadTokenGrantsItsKey(t *testing.T) {
 	localUploadEnv(t)
 	store := sourcemapEnv(t, t.TempDir())
 
-	upload, err := store.PresignPut(context.Background(), "app-1", testBlobHash, "production")
+	update := types.Update{AppId: "app-1", Branch: "production", RuntimeVersion: "1.0.0", UpdateId: "17"}
+	upload, err := store.PresignPut(context.Background(), update, testBlobHash)
 	require.NoError(t, err)
 	key, appId, branch, err := ValidateUploadToken(upload.Headers[LocalUploadTokenHeader])
 	require.NoError(t, err)

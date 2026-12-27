@@ -206,3 +206,33 @@ func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	require.Equal(t, main.Body.String(), recorder.Body.String())
 }
+
+// A certificate carrying a public key that is not the signing key's would
+// download fine and then verify no update, so the route refuses it and says why.
+func TestDownloadAppCertificateHandlerRefusesAMismatchedKeyPair(t *testing.T) {
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	const appId = "11111111-1111-1111-1111-111111111111"
+	publicKey, _, err := crypto.GenerateRSAKeyPair()
+	require.NoError(t, err)
+	_, privateKey, err := crypto.GenerateRSAKeyPair()
+	require.NoError(t, err)
+	masterKey := []byte(keyStore.ReadDBKeysMasterKey())
+	sealedPublicKey, err := crypto.SealAESGCM([]byte(publicKey), masterKey, keyStore.AppKeyAAD(appId, true))
+	require.NoError(t, err)
+	sealedPrivateKey, err := crypto.SealAESGCM([]byte(privateKey), masterKey, keyStore.AppKeyAAD(appId, false))
+	require.NoError(t, err)
+	app := config.AppConfig{Id: appId, Name: "My App", Keys: config.KeysConfig{
+		Mode:             config.KeysModeDatabase,
+		SealedPublicKey:  sealedPublicKey,
+		SealedPrivateKey: sealedPrivateKey,
+	}}
+
+	handler := NewAppHandler(services.NewAppService(&fakeAppRepo{}), nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/apps/"+appId+"/certificate", nil)
+	recorder := httptest.NewRecorder()
+	handler.DownloadAppCertificateHandler(recorder, request.WithContext(services.WithApp(request.Context(), app)))
+
+	require.Equal(t, http.StatusConflict, recorder.Code)
+	require.Contains(t, recorder.Body.String(), "does not match its private key")
+	require.NotContains(t, recorder.Body.String(), "BEGIN")
+}

@@ -86,6 +86,7 @@ func TestLegacyFolderStorageStillServed(t *testing.T) {
 	testContainer().ExpoProtocolHandler.HandleAssets(wAsset, rAsset)
 	assert.Equal(t, 200, wAsset.Code, "Expected status code 200")
 	assert.Equal(t, "application/javascript", wAsset.Header().Get("Content-Type"))
+	assertUploadedContentHeaders(t, wAsset)
 
 	projectRoot, err := findProjectRoot()
 	require.NoError(t, err)

@@ -8,11 +8,17 @@ import (
 	"sync"
 	"time"
 	"xprem/internal/objectstore"
+	"xprem/internal/types"
 )
 
-// createFromCopyTimeout bounds each file copy of CreateFrom, which Azure may
-// report as pending indefinitely.
-const createFromCopyTimeout = 2 * time.Minute
+// copyTimeout exists because Azure may report a copy as pending indefinitely.
+const copyTimeout = 2 * time.Minute
+
+func copyObject(ctx context.Context, objectStore objectstore.Store, from, to string) error {
+	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
+	defer cancel()
+	return objectStore.Copy(ctx, from, to)
+}
 
 type Bucket struct {
 	// ObjectStore is the raw store, for the layout migrations that reshape it.
@@ -97,6 +103,7 @@ type UploadFile struct {
 // folder for the rest.
 func RequestUploadUrlsForFileUpdates(ctx context.Context, appId, branch, runtimeVersion, updateId string, files []UploadFile) ([]FileUploadRequest, error) {
 	resolvedBucket := GetBucket()
+	update := types.Update{AppId: appId, Branch: branch, RuntimeVersion: runtimeVersion, UpdateId: updateId}
 	var requests []FileUploadRequest
 	// Several files may name the same blob; presign it once.
 	presignedBlobs := make(map[string]bool, len(files))
@@ -110,7 +117,7 @@ func RequestUploadUrlsForFileUpdates(ctx context.Context, appId, branch, runtime
 				continue
 			}
 			presignedBlobs[file.Hash] = true
-			upload, err = resolvedBucket.BlobStore.PresignPut(ctx, appId, file.Hash, branch)
+			upload, err = resolvedBucket.BlobStore.PresignPut(ctx, update, file.Hash)
 		}
 		if err != nil {
 			return nil, err

@@ -247,6 +247,19 @@ func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params Pr
 		return "", err
 	}
 
+	// Upload URLs can outlive the publish: a published update takes nothing more.
+	published, err := s.updateRepo.IsUpdateValid(ctx, *currentUpdate)
+	if err != nil {
+		log.Printf("[RequestID: %s] Error reading the update state: %v", params.RequestID, err)
+		return "", err
+	}
+	if !published {
+		if err := s.updateStore.AcceptUploads(ctx, *currentUpdate); err != nil {
+			log.Printf("[RequestID: %s] Error accepting the uploaded config files: %v", params.RequestID, err)
+			return "", err
+		}
+	}
+
 	mapping, err := s.updateRepo.GetUpdateAssetMapping(ctx, *currentUpdate)
 	if err != nil {
 		log.Printf("[RequestID: %s] Error getting asset mapping: %v", params.RequestID, err)
@@ -269,7 +282,7 @@ func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params Pr
 			log.Printf("[RequestID: %s] Invalid expoConfig.json, folder deleted", params.RequestID)
 			return "", fmt.Errorf("%w: %s", ErrInvalidUpdate, errorVerify)
 		}
-		if errors.Is(errorVerify, update2.ErrExpoConfigUnreadable) || errors.Is(errorVerify, ErrSourcemapVerificationUnavailable) {
+		if errors.Is(errorVerify, update2.ErrExpoConfigUnreadable) || errors.Is(errorVerify, update2.ErrBlobVerificationUnavailable) || errors.Is(errorVerify, ErrSourcemapVerificationUnavailable) {
 			// A transient storage/read failure must not destroy the uploaded
 			// files: surface it as a retryable error and keep the folder.
 			log.Printf("[RequestID: %s] Update verification unavailable, keeping folder: %v", params.RequestID, errorVerify)
@@ -290,6 +303,9 @@ func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params Pr
 		log.Printf("[RequestID: %s] Error marking update as checked: %v", params.RequestID, err)
 		return "", err
 	}
+	if err := s.updateStore.DiscardUploads(ctx, *currentUpdate); err != nil {
+		log.Printf("[RequestID: %s] Error deleting the staged uploads: %v", params.RequestID, err)
+	}
 	s.scheduleSourcemapIndex(ctx, *currentUpdate, sourcemapHash)
 	log.Printf("[RequestID: %s] Update marked as checked", params.RequestID)
 	s.recordDeliveryEvent(ctx, auditlog.ActionUpdatePublished, *currentUpdate,
@@ -297,8 +313,8 @@ func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params Pr
 	return updateUUID, nil
 }
 
-// verifySourcemapUploaded is the update's source map hash, nil without one,
-// and fails when the store does not hold that map.
+// verifySourcemapUploaded is the update's source map hash, nil without one. It
+// stores the staged map when the store does not hold it yet.
 func (s *DeploymentService) verifySourcemapUploaded(ctx context.Context, update types.Update) (*string, error) {
 	hash, err := s.updateRepo.GetUpdateSourcemapHash(ctx, update)
 	if err != nil {
@@ -314,8 +330,18 @@ func (s *DeploymentService) verifySourcemapUploaded(ctx context.Context, update 
 	if err != nil {
 		return nil, fmt.Errorf("%w: checking sourcemap %s: %w", ErrSourcemapVerificationUnavailable, *hash, err)
 	}
-	if !exists {
+	if exists {
+		return hash, nil
+	}
+	err = s.sourcemapStore.Promote(ctx, update, *hash)
+	if errors.Is(err, bucket.ErrUploadMissing) {
 		return nil, fmt.Errorf("missing sourcemap %s in update", *hash)
+	}
+	if errors.Is(err, bucket.ErrBlobHashMismatch) {
+		return nil, fmt.Errorf("sourcemap %s: %w", *hash, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: storing sourcemap %s: %w", ErrSourcemapVerificationUnavailable, *hash, err)
 	}
 	return hash, nil
 }
@@ -452,7 +478,7 @@ func (s *DeploymentService) requestSourcemapUpload(ctx context.Context, params R
 		log.Printf("[RequestID: %s] Reusing sourcemap %s already stored", params.RequestID, sourcemap.Hash)
 		return nil, nil
 	}
-	upload, err := s.sourcemapStore.PresignPut(ctx, params.AppID, sourcemap.Hash, params.BranchName)
+	upload, err := s.sourcemapStore.PresignPut(ctx, update, sourcemap.Hash)
 	if err != nil {
 		return nil, err
 	}
@@ -480,12 +506,12 @@ func uploadFiles(files []FileUploadItem) []bucket.UploadFile {
 	return out
 }
 
-// dedupExistingUploadAssets returns the files whose blob is already in cas, so
+// dedupExistingUploadAssets returns the hashes whose blob is already in cas, so
 // the caller can skip requesting an upload for them. Any failure falls back to
-// uploading: the returned slice just omits the file.
-func (s *DeploymentService) dedupExistingUploadAssets(ctx context.Context, appId, requestID string, files []bucket.UploadFile) []string {
+// uploading: the returned set just omits the hash.
+func (s *DeploymentService) dedupExistingUploadAssets(ctx context.Context, appId, requestID string, files []bucket.UploadFile) map[string]struct{} {
 	var mu sync.Mutex
-	var dedupedAssets []string
+	storedBlobs := make(map[string]struct{})
 	var g errgroup.Group
 	g.SetLimit(runtime.NumCPU())
 	// The list repeats assets shared by both platforms; check each once.
@@ -494,10 +520,10 @@ func (s *DeploymentService) dedupExistingUploadAssets(ctx context.Context, appId
 		if file.InUpdateFolder {
 			continue
 		}
-		if _, alreadySeen := seen[file.Name]; alreadySeen {
+		if _, alreadySeen := seen[file.Hash]; alreadySeen {
 			continue
 		}
-		seen[file.Name] = struct{}{}
+		seen[file.Hash] = struct{}{}
 		g.Go(func() error {
 			exists, err := s.blobStore.Exists(ctx, appId, file.Hash)
 			if err != nil {
@@ -506,14 +532,14 @@ func (s *DeploymentService) dedupExistingUploadAssets(ctx context.Context, appId
 			}
 			if exists {
 				mu.Lock()
-				dedupedAssets = append(dedupedAssets, file.Name)
+				storedBlobs[file.Hash] = struct{}{}
 				mu.Unlock()
 			}
 			return nil
 		})
 	}
 	_ = g.Wait()
-	return dedupedAssets
+	return storedBlobs
 }
 
 // isIdenticalToLatest reports whether this publish would re-ship the content the
@@ -571,11 +597,12 @@ func (s *DeploymentService) RequestUploadURLs(ctx context.Context, params Reques
 
 	files := uploadFiles(params.Files)
 
-	dedupedAssets := s.dedupExistingUploadAssets(ctx, params.AppID, params.RequestID, files)
-	if len(dedupedAssets) > 0 {
-		log.Printf("[RequestID: %s] Reusing %d blobs already in cas", params.RequestID, len(dedupedAssets))
+	storedBlobs := s.dedupExistingUploadAssets(ctx, params.AppID, params.RequestID, files)
+	if len(storedBlobs) > 0 {
+		log.Printf("[RequestID: %s] Reusing %d blobs already in cas", params.RequestID, len(storedBlobs))
 		files = slices.DeleteFunc(files, func(file bucket.UploadFile) bool {
-			return slices.Contains(dedupedAssets, file.Name)
+			_, stored := storedBlobs[file.Hash]
+			return stored && !file.InUpdateFolder
 		})
 	}
 
