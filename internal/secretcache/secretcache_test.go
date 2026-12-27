@@ -122,6 +122,81 @@ func TestGetDropsTheLastValueWhenTheSecretIsNotReadable(t *testing.T) {
 	}, 5*time.Second, time.Millisecond)
 }
 
+func TestFreshReadsAgainWithinTheTTL(t *testing.T) {
+	cache, reads := newTestCache(time.Hour, answer("first"), answer("second"))
+	assertServes(t, cache, "first")
+
+	value, err := cache.Fresh(testSecret)
+	require.NoError(t, err)
+	assert.Equal(t, "second", value)
+	assertServes(t, cache, "second")
+	assert.EqualValues(t, 2, reads.Load())
+}
+
+func TestFreshFailsOnAnOutageAndKeepsTheLastValue(t *testing.T) {
+	cache, _ := newTestCache(time.Hour, answer("old"), failure(errOutage))
+	cache.retryPause = time.Hour
+	assertServes(t, cache, "old")
+
+	_, err := cache.Fresh(testSecret)
+	assert.ErrorIs(t, err, errOutage)
+	assertServes(t, cache, "old")
+}
+
+func TestFreshFailsAndDropsTheLastValueWhenTheSecretIsNotReadable(t *testing.T) {
+	cache, _ := newTestCache(time.Hour, answer("old"), failure(errDenied))
+	assertServes(t, cache, "old")
+
+	_, err := cache.Fresh(testSecret)
+	assert.ErrorIs(t, err, errDenied)
+	_, err = cache.Get(testSecret)
+	assert.ErrorIs(t, err, errDenied)
+}
+
+func TestFreshWaitsForTheReadUnderWayAndMakesItsOwn(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var reading, overlaps atomic.Int32
+	slow := func() (string, error) {
+		close(started)
+		<-release
+		return "first", nil
+	}
+	cache, reads := newTestCache(time.Hour, slow, answer("second"))
+	inner := cache.read
+	cache.read = func(name string) (string, error) {
+		if reading.Add(1) > 1 {
+			overlaps.Add(1)
+		}
+		defer reading.Add(-1)
+		return inner(name)
+	}
+
+	first := make(chan string, 1)
+	go func() {
+		value, _ := cache.Get(testSecret)
+		first <- value
+	}()
+	<-started
+	fresh := make(chan string, 1)
+	go func() {
+		value, _ := cache.Fresh(testSecret)
+		fresh <- value
+	}()
+	// Fresh did not join the first read: it is still waiting for its turn.
+	select {
+	case value := <-fresh:
+		t.Errorf("Fresh returned %q before the read under way ended", value)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	assert.Equal(t, "first", <-first)
+	assert.Equal(t, "second", <-fresh)
+	assert.EqualValues(t, 2, reads.Load())
+	assert.Zero(t, overlaps.Load())
+}
+
 func TestClearMakesTheNextGetReadAgain(t *testing.T) {
 	cache, reads := newTestCache(time.Hour, answer("first"), answer("second"))
 	assertServes(t, cache, "first")

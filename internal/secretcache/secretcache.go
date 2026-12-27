@@ -26,6 +26,7 @@ type Cache struct {
 	transient  func(error) bool
 
 	entries sync.Map // name -> *entry
+	reading sync.Map // name -> *sync.Mutex
 	flight  singleflight.Group
 }
 
@@ -47,24 +48,26 @@ func (c *Cache) Get(name string) (string, error) {
 	if known, ok := c.entries.Load(name); ok {
 		e := known.(*entry)
 		if !time.Now().Before(e.refreshAt) && e.refreshing.CompareAndSwap(false, true) {
-			go c.refresh(name, e)
+			go c.fetch(name, e)
 		}
 		return e.value, nil
 	}
-	// One read per secret; other secrets are not held up.
+	// One read for every caller of an unknown secret; other secrets are not
+	// held up.
 	value, err, _ := c.flight.Do(name, func() (any, error) {
 		if known, ok := c.entries.Load(name); ok {
 			return known.(*entry).value, nil
 		}
-		value, err := c.read(name)
-		if err != nil {
-			log.Printf("Failed to read secret %s: %v", name, err)
-			return "", err
-		}
-		c.entries.Store(name, &entry{value: value, refreshAt: time.Now().Add(c.ttl)})
-		return value, nil
+		return c.fetch(name, nil)
 	})
 	return value.(string), err
+}
+
+// Fresh reads a secret from the manager whatever is known of it, for a caller
+// that must not act on an old value: it fails when that read fails. The read
+// is its own, never one that started before the call.
+func (c *Cache) Fresh(name string) (string, error) {
+	return c.fetch(name, nil)
 }
 
 // Clear forgets every secret, so that the next Get of each reads it again. A
@@ -73,22 +76,34 @@ func (c *Cache) Clear() {
 	c.entries.Clear()
 }
 
-// refresh reads a known secret again. Each outcome replaces the entry, which
-// lets the next refresh start, unless the entry was cleared in the meantime.
-func (c *Cache) refresh(name string, stale *entry) {
+// fetch makes one read of a secret and settles its outcome. The reads of one
+// secret never overlap. A background refresh passes the entry it refreshes,
+// and gives up when another read settled the secret while it waited.
+func (c *Cache) fetch(name string, stale *entry) (string, error) {
+	lock, _ := c.reading.LoadOrStore(name, new(sync.Mutex))
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
+
+	known, _ := c.entries.Load(name)
+	if stale != nil && known != any(stale) {
+		return "", nil
+	}
 	value, err := c.read(name)
 	switch {
 	case err == nil:
-		c.entries.CompareAndSwap(name, stale, &entry{value: value, refreshAt: time.Now().Add(c.ttl)})
+		c.entries.Store(name, &entry{value: value, refreshAt: time.Now().Add(c.ttl)})
+	case known == nil:
+		log.Printf("Failed to read secret %s: %v", name, err)
 	case c.transient(err):
 		// No answer says nothing about the secret: the value stays, and the
-		// manager gets a pause before the next attempt.
-		log.Printf("Failed to refresh secret %s, its last value stays in use: %v", name, err)
-		c.entries.CompareAndSwap(name, stale, &entry{value: stale.value, refreshAt: time.Now().Add(c.retryPause)})
+		// manager gets a pause before the next refresh.
+		log.Printf("Failed to read secret %s, its last value stays in use: %v", name, err)
+		c.entries.Store(name, &entry{value: known.(*entry).value, refreshAt: time.Now().Add(c.retryPause)})
 	default:
 		// The manager answered, or the failure is not a known outage: a
 		// secret that may have been revoked is not served any longer.
-		log.Printf("Failed to refresh secret %s, its last value is dropped: %v", name, err)
-		c.entries.CompareAndDelete(name, stale)
+		log.Printf("Failed to read secret %s, its last value is dropped: %v", name, err)
+		c.entries.Delete(name)
 	}
+	return value, err
 }

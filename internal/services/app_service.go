@@ -12,6 +12,7 @@ import (
 	"xprem/internal/helpers"
 	"xprem/internal/keyStore"
 	"xprem/internal/providers/expo"
+	"xprem/internal/providers/gcp"
 	"xprem/internal/repository"
 	"xprem/internal/validation"
 
@@ -126,13 +127,14 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 
 	case config.KeysModeGCPSM:
 		// The keys can't be changed after creation, so an unreadable secret
-		// would leave an app that fails every signature for good.
-		probe := config.AppConfig{Id: appId.String(), Keys: keysConfig}
-		if keyStore.GetPublicExpoKey(probe) == "" {
+		// would leave an app that fails every signature for good. Both are
+		// read from Secret Manager now: a value read earlier, which another
+		// app on the same secret may still be using, proves nothing.
+		if publicKey, err := gcp.FetchFreshSecret(keysConfig.PublicSecretVersionName); err != nil || publicKey == "" {
 			return "", validation.Errorf("keysConfig.publicSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PublicSecretVersionName)
 		}
-		if keyStore.GetPrivateExpoKey(probe) == "" {
+		if privateKey, err := gcp.FetchFreshSecret(keysConfig.PrivateSecretVersionName); err != nil || privateKey == "" {
 			return "", validation.Errorf("keysConfig.privateSecretVersionName",
 				"secret %q could not be read: check the name and that the server can access it", keysConfig.PrivateSecretVersionName)
 		}

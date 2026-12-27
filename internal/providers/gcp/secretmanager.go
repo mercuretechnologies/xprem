@@ -59,6 +59,12 @@ func FetchSecret(versionName string) string {
 	return value
 }
 
+// FetchFreshSecret reads one secret version from Secret Manager whatever the
+// memo holds, for a caller that must not act on an old value.
+func FetchFreshSecret(versionName string) (string, error) {
+	return secretCache.Fresh(versionName)
+}
+
 func readSecret(versionName string) (string, error) {
 	service, err := getSecretManager()
 	if err != nil {
