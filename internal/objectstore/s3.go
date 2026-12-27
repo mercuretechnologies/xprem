@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"xprem/internal/providers/aws"
@@ -110,10 +112,11 @@ func (s *s3Store) DeletePrefix(ctx context.Context, prefix string) error {
 		return err
 	}
 	failures := deleteS3Objects(ctx, client, s.bucket, keys)
-	for key, err := range failures {
-		return fmt.Errorf("%d of %d objects not deleted, one of them %s: %w", len(failures), len(keys), key, err)
+	if len(failures) == 0 {
+		return nil
 	}
-	return nil
+	first := slices.Sorted(maps.Keys(failures))[0]
+	return fmt.Errorf("DeleteObjects error: %d of %d objects not deleted, first %s: %w", len(failures), len(keys), first, failures[first])
 }
 
 func (s *s3Store) DeleteMany(ctx context.Context, keys []string) map[string]error {
@@ -145,13 +148,13 @@ func deleteS3Objects(ctx context.Context, client *s3.Client, bucket string, keys
 		}, optFns...)
 		if err != nil {
 			for _, key := range batch {
-				failures[key] = fmt.Errorf("DeleteObjects error: %w", err)
+				failures[key] = err
 			}
 			continue
 		}
 		// A 200 response still lists the keys S3 did not delete.
 		for _, refused := range out.Errors {
-			failures[awssdk.ToString(refused.Key)] = fmt.Errorf("DeleteObjects error: %s: %s", awssdk.ToString(refused.Code), awssdk.ToString(refused.Message))
+			failures[awssdk.ToString(refused.Key)] = fmt.Errorf("%s: %s", awssdk.ToString(refused.Code), awssdk.ToString(refused.Message))
 		}
 	}
 	return failures
