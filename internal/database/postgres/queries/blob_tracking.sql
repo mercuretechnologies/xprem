@@ -60,7 +60,6 @@ WHERE NOT EXISTS (SELECT 1 FROM blob_backfills done WHERE done.app_id = a.id)
 ORDER BY a.id;
 
 -- name: BackfillUpdateBlobs :one
--- One page of the app's updates, in key order; no row once past the last one.
 -- The key share lock makes a delete of the branch wait: it would otherwise
 -- remove the references between the two inserts below.
 WITH page AS (
@@ -95,9 +94,8 @@ INSERT INTO blob_backfills (app_id) VALUES ($1)
 ON CONFLICT (app_id) DO NOTHING;
 
 -- name: ClaimOrphanedBlobs :many
--- Returns nothing for an app whose backfill is not complete: its references
--- are not all known yet. The grace also runs from its completion: a mark set
--- before that can be older than the deletion of the last branch using the blob.
+-- The grace also runs from the end of the backfill: a mark set before that can
+-- be older than the deletion of the last branch using the blob.
 -- Committed before the first delete is sent, so that a publish still waits for
 -- the deletes of a server that died. Until then no other sweep takes the blob:
 -- removing its row would lift that hold.
@@ -139,7 +137,6 @@ WHERE tracked.app_id = @app_id
 FOR UPDATE OF tracked SKIP LOCKED;
 
 -- name: CountOrphanedBlobs :one
--- What ClaimOrphanedBlobs would take, without the locks.
 SELECT count(*)
 FROM tracked_blobs tracked
 WHERE tracked.app_id = @app_id

@@ -711,7 +711,6 @@ func (s *PostgresUpdateRepository) StoreUpdateAssetMapping(ctx context.Context, 
 	return nil
 }
 
-// CopyUpdateAssetMapping reports false when the source no longer exists.
 func (s *PostgresUpdateRepository) CopyUpdateAssetMapping(ctx context.Context, source, target types.Update) (bool, error) {
 	sourceId, err := strconv.ParseInt(source.UpdateId, 10, 64)
 	if err != nil {

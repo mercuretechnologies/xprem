@@ -300,8 +300,6 @@ const (
 	BlobCleanupDelete = "delete"
 )
 
-// BlobCleanup is what happens to a cas blob no update uses, and how long it
-// must have been unused first.
 func BlobCleanup() (mode string, grace time.Duration, err error) {
 	mode = GetEnv("BLOB_CLEANUP")
 	if mode != BlobCleanupOff && mode != BlobCleanupDryRun && mode != BlobCleanupDelete {

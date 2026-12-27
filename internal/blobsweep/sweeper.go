@@ -1,4 +1,3 @@
-// Package blobsweep deletes the cas blobs no update references any more.
 package blobsweep
 
 import (

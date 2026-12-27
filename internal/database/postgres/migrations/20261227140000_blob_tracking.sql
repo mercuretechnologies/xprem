@@ -1,7 +1,6 @@
 -- +goose Up
 -- +goose StatementBegin
 
--- A row per blob an update has named, whether or not it is stored yet.
 CREATE TABLE tracked_blobs (
     app_id UUID NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
     hash TEXT NOT NULL,
@@ -25,7 +24,6 @@ CREATE TABLE update_blobs (
 
 CREATE INDEX idx_update_blobs_update ON update_blobs (branch_id, update_id);
 
--- A row means every update the app had before tracking started is in update_blobs.
 CREATE TABLE blob_backfills (
     app_id UUID PRIMARY KEY REFERENCES apps (id) ON DELETE CASCADE,
     completed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP

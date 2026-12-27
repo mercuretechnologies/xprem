@@ -49,8 +49,7 @@ func jitter(max time.Duration) {
 	time.Sleep(time.Duration(rand.Int64N(int64(max))))
 }
 
-// raceStore fails a promotion now and then, and answers late: what it says of
-// a key may no longer be true.
+// raceStore answers late: what it says of a key may no longer be true.
 type raceStore struct {
 	objectstore.Store
 	afterFound func(key string)
@@ -76,8 +75,6 @@ func (s *raceStore) Copy(ctx context.Context, from, to string) error {
 	return s.Store.Copy(ctx, from, to)
 }
 
-// raceDeleter deletes for the sweep, which now and then dies while the store
-// still runs the delete, or never hears its answer.
 type raceDeleter struct {
 	blobs   *bucket.BlobStore
 	deleted atomic.Int64
@@ -202,8 +199,6 @@ func sharedContents() []string {
 	return contents
 }
 
-// publish runs one publish as eoas does, retrying the last step while the
-// store fails under it.
 func (h *raceHarness) publish(branch, launch string) *types.Update {
 	ctx := context.Background()
 	const metadata = `{"version":0,"bundler":"metro","fileMetadata":{"ios":{"bundle":"bundles/launch.hbc","assets":[]}}}`
@@ -250,8 +245,6 @@ func (h *raceHarness) publish(branch, launch string) *types.Update {
 	return &update
 }
 
-// A publisher owns its branches: it publishes on them, republishes its own
-// updates and deletes the branches, one step at a time.
 func (h *raceHarness) runPublisher(running context.Context, worker int) {
 	ctx := context.Background()
 	for n := 0; running.Err() == nil; n++ {
@@ -277,8 +270,7 @@ func (h *raceHarness) runPublisher(running context.Context, worker int) {
 	}
 }
 
-// The stranger republishes updates of branches it does not own, so it meets
-// their deletion. It may be refused, never left with a broken update.
+// The stranger republishes from branches it does not own, so it meets their deletion.
 func (h *raceHarness) runStranger(running context.Context) {
 	ctx := context.Background()
 	for running.Err() == nil {
@@ -356,7 +348,6 @@ func (h *raceHarness) runImporter(running context.Context) {
 
 func (h *raceHarness) runSweeper(running context.Context, sweeper *blobsweep.Sweeper) {
 	for running.Err() == nil {
-		// Now and then the backfill has to run again, against live traffic.
 		if rand.IntN(10) == 0 {
 			if _, err := h.pool.Exec(context.Background(), "DELETE FROM blob_backfills WHERE app_id = $1", h.appId); err != nil {
 				h.fail("restarting the backfill: %v", err)
@@ -369,7 +360,6 @@ func (h *raceHarness) runSweeper(running context.Context, sweeper *blobsweep.Swe
 	}
 }
 
-// audit is what a device would find: every blob of every published update.
 func (h *raceHarness) audit() {
 	ctx := context.Background()
 	rows, err := h.pool.Query(ctx, `

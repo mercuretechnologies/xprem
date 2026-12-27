@@ -79,7 +79,7 @@ func ResetBucketInstance() {
 	once = sync.Once{}
 }
 
-// UseObjectStore is for tests: GetBucket answers a cloud-like bucket over store.
+// UseObjectStore is for tests.
 func UseObjectStore(store objectstore.Store) {
 	bucketInstance = newBucket(store, false, "")
 	once = sync.Once{}

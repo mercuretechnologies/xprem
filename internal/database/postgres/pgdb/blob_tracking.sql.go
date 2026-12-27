@@ -52,7 +52,6 @@ type BackfillUpdateBlobsRow struct {
 	ID       int64 `json:"id"`
 }
 
-// One page of the app's updates, in key order; no row once past the last one.
 // The key share lock makes a delete of the branch wait: it would otherwise
 // remove the references between the two inserts below.
 func (q *Queries) BackfillUpdateBlobs(ctx context.Context, arg BackfillUpdateBlobsParams) (BackfillUpdateBlobsRow, error) {
@@ -100,9 +99,8 @@ type ClaimOrphanedBlobsParams struct {
 	BatchSize int32           `json:"batch_size"`
 }
 
-// Returns nothing for an app whose backfill is not complete: its references
-// are not all known yet. The grace also runs from its completion: a mark set
-// before that can be older than the deletion of the last branch using the blob.
+// The grace also runs from the end of the backfill: a mark set before that can
+// be older than the deletion of the last branch using the blob.
 // Committed before the first delete is sent, so that a publish still waits for
 // the deletes of a server that died. Until then no other sweep takes the blob:
 // removing its row would lift that hold.
@@ -193,7 +191,6 @@ type CountOrphanedBlobsParams struct {
 	Grace pgtype.Interval `json:"grace"`
 }
 
-// What ClaimOrphanedBlobs would take, without the locks.
 func (q *Queries) CountOrphanedBlobs(ctx context.Context, arg CountOrphanedBlobsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countOrphanedBlobs, arg.AppID, arg.Grace)
 	var count int64

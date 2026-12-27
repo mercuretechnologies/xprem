@@ -83,7 +83,6 @@ func blobHash(content string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// publish stores the named blobs and an update of the branch that uses them.
 func (f *sweepFixture) publish(t *testing.T, branch string, contents ...string) types.Update {
 	t.Helper()
 	ctx := context.Background()
@@ -183,8 +182,7 @@ func TestSweepLeavesAnAppAloneUntilItsBackfillIsComplete(t *testing.T) {
 	f := newSweepFixture(t)
 	ctx := context.Background()
 	f.publish(t, "main", "bundle", "asset")
-	// The app as an upgrade finds it: updates without recorded references, and
-	// a blob that a branch deleted meanwhile has marked.
+	// The app as an upgrade finds it, with marks left by a branch deleted since.
 	for _, statement := range []string{
 		"DELETE FROM update_blobs WHERE app_id = $1",
 		"DELETE FROM blob_backfills WHERE app_id = $1",

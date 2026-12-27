@@ -51,8 +51,6 @@ func (b *BlobStore) Put(ctx context.Context, appId, hash string, body io.Reader)
 	return b.objectStore.Put(ctx, key, body)
 }
 
-// DeleteMany returns the hashes it could not confirm deleted. The error means
-// an invalid appId or hash, and that nothing was sent to the store.
 func (b *BlobStore) DeleteMany(ctx context.Context, appId string, hashes []string) (map[string]error, error) {
 	if parsed, err := uuid.Parse(appId); err != nil || parsed.String() != appId {
 		return nil, fmt.Errorf("invalid appId: %q is not a canonical UUID", appId)
