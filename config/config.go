@@ -263,6 +263,11 @@ func IsPreventCDNRedirectionHeaderEnabled() bool {
 	return enabled
 }
 
+func HideIPAddressInLogs() bool {
+	hidden, _ := strconv.ParseBool(GetEnv("HIDE_IP_ADDRESS_IN_LOGS"))
+	return hidden
+}
+
 // BundleDiffingMaxBundleSize is the largest launch asset, in bytes, a patch
 // job loads in memory (BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB, default 64). A job
 // peaks at about six times this size, and two jobs run at once.
@@ -385,6 +390,8 @@ var DefaultEnvValues = map[string]string{
 	// Client-controlled CDN bypass: opt-in because every asset client can use
 	// the header once it is enabled.
 	"ENABLE_PREVENT_CDN_REDIRECTION_HEADER": "false",
+
+	"HIDE_IP_ADDRESS_IN_LOGS": "false",
 
 	// Telemetry ingestion budgets, in batches per minute. The SDK sends a few
 	// batches each time the app goes to the background, so the per-app default
