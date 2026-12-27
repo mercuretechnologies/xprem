@@ -8,12 +8,13 @@ import (
 	"sync"
 	"time"
 	"xprem/config"
+	"xprem/internal/secretcache"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
-	"golang.org/x/sync/singleflight"
 )
 
 var (
@@ -62,82 +63,61 @@ func applyS3ClientOptions(o *s3.Options) {
 	o.UsePathStyle = config.GetEnv("AWS_S3_FORCE_PATH_STYLE") == "true"
 }
 
-// Process-local only: secret values must never reach the shared cache. The
-// TTL bounds how long a rotated secret keeps being served, except while its
-// reads time out.
-var (
-	secretCache  sync.Map
-	secretFlight singleflight.Group
-)
+// See secretcache for how long a value is served, and what happens while
+// Secrets Manager does not answer.
+var secretCache = secretcache.New(secretCacheTTL, readSecret, secretReadIsTransient)
 
 const secretCacheTTL = 5 * time.Minute
 
 // A variable so that tests can shorten it.
 var secretAccessTimeout = 10 * time.Second
 
-type cachedSecret struct {
-	value     string
-	fetchedAt time.Time
-}
-
 // FetchSecret reads one Secrets Manager secret, memoized for secretCacheTTL:
 // signing paths call it per request.
+//
+// A failed read exits the process, except a slow one, and only when no value
+// is known: the refresh of a known value never exits.
 func FetchSecret(secretName string) string {
-	if value, ok := cachedSecretValue(secretName); ok {
-		return value
+	value, err := secretCache.Get(secretName)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// A slow read is not worth exiting for: the next call reads again.
+		return ""
 	}
-	// One read per secret; other secrets are not held up.
-	value, _, _ := secretFlight.Do(secretName, func() (any, error) {
-		return readSecret(secretName), nil
-	})
-	return value.(string)
+	if err != nil {
+		log.Fatalf("Failed to retrieve secret %s: %v", secretName, err)
+	}
+	return value
 }
 
-func cachedSecretValue(secretName string) (string, bool) {
-	entry, ok := secretCache.Load(secretName)
-	if !ok {
-		return "", false
-	}
-	cached := entry.(cachedSecret)
-	return cached.value, time.Since(cached.fetchedAt) < secretCacheTTL
-}
-
-func readSecret(secretName string) string {
-	if value, ok := cachedSecretValue(secretName); ok {
-		return value
-	}
-
+func readSecret(secretName string) (string, error) {
 	// No deadline here: it would turn a slow metadata lookup, which the SDK
-	// bounds by itself and ignores when it fails, into a fatal error.
+	// bounds by itself and ignores when it fails, into a failed read.
 	cfg, err := awsconfig.LoadDefaultConfig(context.Background())
 	if err != nil {
-		log.Fatalf("Failed to load AWS configuration: %v", err)
+		return "", fmt.Errorf("error loading AWS configuration: %w", err)
 	}
 
 	client := secretsmanager.NewFromConfig(cfg)
 
-	// Bounded: every caller of this secret waits on this one read.
+	// Bounded: every caller of an unknown secret waits on this one read.
 	ctx, cancel := context.WithTimeout(context.Background(), secretAccessTimeout)
 	defer cancel()
 
 	resp, err := client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: awssdk.String(secretName),
 	})
-	if errors.Is(err, context.DeadlineExceeded) {
-		// A slow read is not worth exiting for. The last value read keeps being
-		// served, "" when there is none, and the next call reads again.
-		lastValue, _ := cachedSecretValue(secretName)
-		log.Printf("Timed out after %s reading secret %s", secretAccessTimeout, secretName)
-		return lastValue
-	}
 	if err != nil {
-		log.Fatalf("Failed to retrieve secret %s: %v", secretName, err)
+		return "", err
 	}
-
 	if resp.SecretString == nil {
-		log.Fatalf("Secret %s has no SecretString", secretName)
+		return "", errors.New("the secret has no SecretString")
 	}
+	return *resp.SecretString, nil
+}
 
-	secretCache.Store(secretName, cachedSecret{value: *resp.SecretString, fetchedAt: time.Now()})
-	return *resp.SecretString
+// secretReadIsTransient reports a failure known to be an outage: a read that
+// timed out, or one the SDK itself retries (no connection, a 5xx answer,
+// throttling). Access denied or a deleted secret are answers, not outages.
+func secretReadIsTransient(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || retry.NewStandard().IsErrorRetryable(err)
 }

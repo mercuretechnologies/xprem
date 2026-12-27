@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"xprem/internal/secretcache"
 )
 
 func TestApplyS3ClientOptionsUsesPathStyleWhenEnabled(t *testing.T) {
@@ -78,26 +79,6 @@ func TestFetchSecretReturnsNothingWhenTheFirstReadTimesOut(t *testing.T) {
 	assert.Empty(t, fetchSecretWithin(100*time.Millisecond, testSecretName))
 }
 
-func TestFetchSecretServesTheLastValueWhenTheReadTimesOut(t *testing.T) {
-	var hang atomic.Bool
-	release := make(chan struct{})
-	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
-		if hang.Load() {
-			<-release
-		}
-		writeSecretString(w, "new")
-	})
-	defer close(release)
-	secretCache.Store(testSecretName, cachedSecret{value: "old", fetchedAt: time.Now().Add(-2 * secretCacheTTL)})
-
-	hang.Store(true)
-	assert.Equal(t, "old", fetchSecretWithin(100*time.Millisecond, testSecretName))
-
-	// The timed out read did not renew the entry, so the next call reads again.
-	hang.Store(false)
-	assert.Equal(t, "new", FetchSecret(testSecretName))
-}
-
 func TestFetchSecretDoesNotTimeTheConfigurationLoad(t *testing.T) {
 	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeSecretString(w, "key")
@@ -115,4 +96,133 @@ func TestFetchSecretDoesNotTimeTheConfigurationLoad(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", metadata.URL)
 
 	assert.Equal(t, "key", fetchSecretWithin(400*time.Millisecond, testSecretName))
+}
+
+// expireSecretsAtOnce makes every known secret due for a refresh. The channel
+// gets one value per finished read: a test receives the ones of the refreshes
+// it started, so that none outlives it.
+func expireSecretsAtOnce(t *testing.T) <-chan struct{} {
+	t.Helper()
+	reads := make(chan struct{}, 10)
+	previous := secretCache
+	secretCache = secretcache.New(0, func(secretName string) (string, error) {
+		defer func() { reads <- struct{}{} }()
+		return readSecret(secretName)
+	}, secretReadIsTransient)
+	t.Cleanup(func() { secretCache = previous })
+	return reads
+}
+
+func writeSecretsManagerError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"__type": code, "message": code})
+}
+
+func TestFetchSecretServesTheLastValueWhileTheReadHangs(t *testing.T) {
+	var hang atomic.Bool
+	release := make(chan struct{})
+	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		if hang.Load() {
+			<-release
+			writeSecretString(w, "new")
+			return
+		}
+		writeSecretString(w, "old")
+	})
+	reads := expireSecretsAtOnce(t)
+	assert.Equal(t, "old", FetchSecret(testSecretName))
+	<-reads
+
+	hang.Store(true)
+	served := make(chan string, 1)
+	go func() { served <- FetchSecret(testSecretName) }()
+	select {
+	case value := <-served:
+		assert.Equal(t, "old", value)
+	case <-time.After(5 * time.Second):
+		t.Error("a known secret waited for the read")
+	}
+
+	close(release)
+	<-reads
+	assert.Eventually(t, func() bool { return FetchSecret(testSecretName) == "new" }, 5*time.Second, time.Millisecond)
+	// The call that got the new value started a refresh too.
+	<-reads
+}
+
+func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
+	var failing atomic.Bool
+	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		if failing.Load() {
+			writeSecretsManagerError(w, http.StatusInternalServerError, "InternalServiceError")
+			return
+		}
+		writeSecretString(w, "old")
+	})
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	reads := expireSecretsAtOnce(t)
+	assert.Equal(t, "old", FetchSecret(testSecretName))
+	<-reads
+
+	// The failed refresh neither exits the process nor drops the value.
+	failing.Store(true)
+	assert.Equal(t, "old", FetchSecret(testSecretName))
+	<-reads
+	assert.Equal(t, "old", FetchSecret(testSecretName))
+}
+
+func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
+	answers := map[string]struct {
+		handler   http.HandlerFunc
+		transient bool
+	}{
+		"server error": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretsManagerError(w, http.StatusInternalServerError, "InternalServiceError")
+		}, true},
+		"throttling": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretsManagerError(w, http.StatusBadRequest, "ThrottlingException")
+		}, true},
+		"access denied": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretsManagerError(w, http.StatusBadRequest, "AccessDeniedException")
+		}, false},
+		"secret deleted": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretsManagerError(w, http.StatusBadRequest, "ResourceNotFoundException")
+		}, false},
+		"no secret string": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+			_, _ = w.Write([]byte(`{"Name":"` + testSecretName + `"}`))
+		}, false},
+	}
+	for name, answer := range answers {
+		t.Run(name, func(t *testing.T) {
+			useFakeSecretsManager(t, answer.handler)
+			t.Setenv("AWS_MAX_ATTEMPTS", "1")
+
+			_, err := readSecret(testSecretName)
+			assert.Error(t, err)
+			assert.Equal(t, answer.transient, secretReadIsTransient(err), "%v", err)
+		})
+	}
+
+	t.Run("no answer in time", func(t *testing.T) {
+		release := make(chan struct{})
+		useFakeSecretsManager(t, func(http.ResponseWriter, *http.Request) { <-release })
+		defer close(release)
+		previous := secretAccessTimeout
+		secretAccessTimeout = 100 * time.Millisecond
+		defer func() { secretAccessTimeout = previous }()
+
+		_, err := readSecret(testSecretName)
+		assert.True(t, secretReadIsTransient(err), "%v", err)
+	})
+
+	t.Run("no connection", func(t *testing.T) {
+		useFakeSecretsManager(t, nil)
+		t.Setenv("AWS_ENDPOINT_URL_SECRETS_MANAGER", "http://127.0.0.1:1")
+		t.Setenv("AWS_MAX_ATTEMPTS", "1")
+
+		_, err := readSecret(testSecretName)
+		assert.True(t, secretReadIsTransient(err), "%v", err)
+	})
 }

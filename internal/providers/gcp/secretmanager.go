@@ -3,12 +3,15 @@ package gcp
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
-	"log"
+	"net"
+	"net/http"
 	"sync"
 	"time"
+	"xprem/internal/secretcache"
 
-	"golang.org/x/sync/singleflight"
+	"google.golang.org/api/googleapi"
 	secretmanager "google.golang.org/api/secretmanager/v1"
 )
 
@@ -17,18 +20,14 @@ const (
 	secretAccessTimeout = 10 * time.Second
 )
 
-type cachedSecret struct {
-	value     string
-	fetchedAt time.Time
-}
-
 var (
 	secretManagerService *secretmanager.Service
 	secretManagerErr     error
 	initSecretManager    sync.Once
 
-	secretCache  sync.Map
-	secretFlight singleflight.Group
+	// See secretcache for how long a value is served, and what happens while
+	// Secret Manager does not answer.
+	secretCache = secretcache.New(secretCacheTTL, readSecret, secretReadIsTransient)
 )
 
 func getSecretManager() (*secretmanager.Service, error) {
@@ -54,43 +53,30 @@ func getSecretManager() (*secretmanager.Service, error) {
 // logs and returns "", which fails that app's signing the same way an
 // unsealable mode=database key does.
 func FetchSecret(versionName string) string {
-	if value, ok := cachedSecretValue(versionName); ok {
-		return value
-	}
-	// One read per version; other versions are not held up.
-	value, _, _ := secretFlight.Do(versionName, func() (any, error) {
-		return readSecret(versionName), nil
-	})
-	return value.(string)
-}
-
-func readSecret(versionName string) string {
-	if value, ok := cachedSecretValue(versionName); ok {
-		return value
-	}
-	service, err := getSecretManager()
-	if err != nil {
-		log.Printf("Failed to read secret %s: %v", versionName, err)
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), secretAccessTimeout)
-	defer cancel()
-	value, err := accessSecretVersion(ctx, service, versionName)
-	if err != nil {
-		log.Printf("Failed to read secret %s: %v", versionName, err)
-		return ""
-	}
-	secretCache.Store(versionName, cachedSecret{value: value, fetchedAt: time.Now()})
+	value, _ := secretCache.Get(versionName)
 	return value
 }
 
-func cachedSecretValue(versionName string) (string, bool) {
-	entry, ok := secretCache.Load(versionName)
-	if !ok {
-		return "", false
+func readSecret(versionName string) (string, error) {
+	service, err := getSecretManager()
+	if err != nil {
+		return "", err
 	}
-	cached := entry.(cachedSecret)
-	return cached.value, time.Since(cached.fetchedAt) < secretCacheTTL
+	ctx, cancel := context.WithTimeout(context.Background(), secretAccessTimeout)
+	defer cancel()
+	return accessSecretVersion(ctx, service, versionName)
+}
+
+// secretReadIsTransient reports a failure known to be an outage: a read that
+// timed out, no connection, a 5xx answer or throttling. Access denied or a
+// deleted version are answers, not outages.
+func secretReadIsTransient(err error) bool {
+	var apiErr *googleapi.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Code >= http.StatusInternalServerError || apiErr.Code == http.StatusTooManyRequests
+	}
+	var connErr *net.OpError
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &connErr)
 }
 
 func accessSecretVersion(ctx context.Context, service *secretmanager.Service, versionName string) (string, error) {
