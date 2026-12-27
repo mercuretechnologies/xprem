@@ -175,7 +175,10 @@ func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
 	failing.Store(true)
 	assert.Equal(t, "old", FetchSecret(testVersionName))
 	<-reads
-	assert.Equal(t, "old", FetchSecret(testVersionName))
+	// Long enough for the outcome of that refresh to be in place.
+	for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		assert.Equal(t, "old", FetchSecret(testVersionName))
+	}
 }
 
 func TestFetchSecretDropsTheLastValueWhenAccessIsDenied(t *testing.T) {
@@ -209,6 +212,12 @@ func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
 		"throttling": {func(w http.ResponseWriter, _ *http.Request) {
 			writeSecretManagerError(w, http.StatusTooManyRequests)
 		}, true},
+		"connection closed": {func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if assert.NoError(t, err) {
+				_ = conn.Close()
+			}
+		}, true},
 		"access denied": {func(w http.ResponseWriter, _ *http.Request) {
 			writeSecretManagerError(w, http.StatusForbidden)
 		}, false},
@@ -218,6 +227,7 @@ func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
 		"no payload": {func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"name": testVersionName})
 		}, false},
+		"empty answer": {func(http.ResponseWriter, *http.Request) {}, false},
 	}
 	for name, answer := range answers {
 		t.Run(name, func(t *testing.T) {

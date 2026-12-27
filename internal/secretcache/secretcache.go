@@ -67,7 +67,8 @@ func (c *Cache) Get(name string) (string, error) {
 	return value.(string), err
 }
 
-// Clear forgets every secret, so that the next Get of each reads it again.
+// Clear forgets every secret, so that the next Get of each reads it again. A
+// read already under way is not cancelled, and still stores its value.
 func (c *Cache) Clear() {
 	c.entries.Clear()
 }

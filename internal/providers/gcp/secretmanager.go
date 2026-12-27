@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 	"xprem/internal/secretcache"
@@ -68,15 +70,21 @@ func readSecret(versionName string) (string, error) {
 }
 
 // secretReadIsTransient reports a failure known to be an outage: a read that
-// timed out, no connection, a 5xx answer or throttling. Access denied or a
-// deleted version are answers, not outages.
+// timed out, no connection or one closed before the answer, a 5xx answer or
+// throttling. Access denied or a deleted version are answers, not outages.
 func secretReadIsTransient(err error) bool {
 	var apiErr *googleapi.Error
 	if errors.As(err, &apiErr) {
 		return apiErr.Code >= http.StatusInternalServerError || apiErr.Code == http.StatusTooManyRequests
 	}
 	var connErr *net.OpError
-	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &connErr)
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &connErr) {
+		return true
+	}
+	// Only as the failure of the request itself: an empty answer that cannot
+	// be decoded is an EOF too, and that one is an answer.
+	var requestErr *url.Error
+	return errors.As(err, &requestErr) && (errors.Is(requestErr.Err, io.EOF) || errors.Is(requestErr.Err, io.ErrUnexpectedEOF))
 }
 
 func accessSecretVersion(ctx context.Context, service *secretmanager.Service, versionName string) (string, error) {
