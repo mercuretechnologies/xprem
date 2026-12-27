@@ -1,5 +1,4 @@
 -- +goose Up
--- The original 'main' key stays in its existing columns and retains its AAD.
 ALTER TABLE apps ADD COLUMN additional_signing_keys JSONB NOT NULL DEFAULT '{}';
 
 -- +goose Down

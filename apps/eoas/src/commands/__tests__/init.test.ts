@@ -1,7 +1,3 @@
-// The key ID the init command writes next to the certificate. The two are a
-// pair: a build that embeds a rotated certificate but asks for "main" never
-// accepts an update, and only a new native build repairs it. Prompts and the
-// config writer are stubbed, the answers come from the test.
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';

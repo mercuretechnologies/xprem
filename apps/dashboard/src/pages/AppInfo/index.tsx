@@ -76,7 +76,8 @@ export const AppInfo = () => {
   const appData = appDetailsQuery.data;
   // The modes the certificate endpoint serves.
   const isDownloadAvailable =
-    appData?.keys?.mode === 'database' || appData?.keys?.mode === 'gcp-secret-manager';
+    CONTROL_PLANE_ENABLED &&
+    ['database', 'aws-secrets-manager', 'gcp-secret-manager'].includes(appData?.keys?.mode ?? '');
 
   useEffect(() => {
     if (appData?.name) {

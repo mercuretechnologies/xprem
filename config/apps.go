@@ -78,11 +78,16 @@ type KeysConfig struct {
 
 const MainSigningKeyID = "main"
 
-// Each rotated key has an immutable certificate and private key, both sealed
-// under the deployment master key. The existing main key uses KeysConfig.
+// A rotated key. mode=database seals its immutable certificate and private key
+// under the deployment master key. The secret manager modes only name the two
+// secrets that hold the pair. The existing main key uses KeysConfig.
 type SigningKey struct {
-	SealedCertificate string `json:"sealedCertificate"`
-	SealedPrivateKey  string `json:"sealedPrivateKey"`
+	SealedCertificate string `json:"sealedCertificate,omitempty"`
+	SealedPrivateKey  string `json:"sealedPrivateKey,omitempty"`
+
+	PublicSecret  string `json:"publicSecret,omitempty"`
+	PrivateSecret string `json:"privateSecret,omitempty"`
+	CreatedAt     int64  `json:"createdAt,omitempty"`
 }
 
 type SigningKeys map[string]SigningKey
@@ -104,11 +109,24 @@ type AppConfig struct {
 }
 
 func (app AppConfig) HasSigningKey(id string) bool {
-	if id == MainSigningKeyID {
-		return app.Keys.Mode != KeysModeDatabase || app.Keys.SealedPrivateKey != ""
+	if id != MainSigningKeyID {
+		_, ok := app.AdditionalSigningKeys[id]
+		return ok && app.Keys.Mode.RotatesSigningKeys()
 	}
-	_, ok := app.AdditionalSigningKeys[id]
-	return app.Keys.Mode == KeysModeDatabase && ok
+	// A retired main key leaves its private half empty.
+	switch app.Keys.Mode {
+	case KeysModeDatabase:
+		return app.Keys.SealedPrivateKey != ""
+	case KeysModeAWSSM:
+		return app.Keys.PrivateSecretId != ""
+	case KeysModeGCPSM:
+		return app.Keys.PrivateSecretVersionName != ""
+	}
+	return true
+}
+
+func (mode KeysMode) RotatesSigningKeys() bool {
+	return mode == KeysModeDatabase || mode == KeysModeAWSSM || mode == KeysModeGCPSM
 }
 
 // AppDescriptor is the public-safe view of an AppConfig (no token, no keys)
@@ -348,10 +366,10 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 		if hasLocal || hasAWSSM || hasEnv {
 			return fmt.Errorf("%s: mode=gcp-secret-manager must not set local, aws-sm or b64 fields", prefix)
 		}
-		if err := validateGCPSecretVersionName(k.PublicSecretVersionName, prefix+".publicSecretVersionName"); err != nil {
+		if err := ValidateGCPSecretVersionName(k.PublicSecretVersionName, prefix+".publicSecretVersionName"); err != nil {
 			return err
 		}
-		if err := validateGCPSecretVersionName(k.PrivateSecretVersionName, prefix+".privateSecretVersionName"); err != nil {
+		if err := ValidateGCPSecretVersionName(k.PrivateSecretVersionName, prefix+".privateSecretVersionName"); err != nil {
 			return err
 		}
 	default:
@@ -360,9 +378,9 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 	return nil
 }
 
-// validateGCPSecretVersionName fails fast on a bare secret name or a typo,
+// ValidateGCPSecretVersionName fails fast on a bare secret name or a typo,
 // which would otherwise only surface at the first manifest signature.
-func validateGCPSecretVersionName(name, fieldPath string) error {
+func ValidateGCPSecretVersionName(name, fieldPath string) error {
 	if !gcpSecretVersionName.MatchString(name) {
 		return fmt.Errorf("%s %q must be a version resource name (projects/{project}/secrets/{secret}/versions/{version})", fieldPath, name)
 	}

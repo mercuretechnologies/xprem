@@ -103,8 +103,7 @@ func TestManifestSigningKeyNegotiation(t *testing.T) {
 		{[]string{"sig"}, "main"},
 		{[]string{`sig, keyid="main", alg="rsa-v1_5-sha256"`}, "main"},
 		{[]string{`sig, example="a, b"`, `keyid="next"`}, "next"},
-		// Not a dictionary, or one with no usable keyid: still a request for a
-		// signature, answered with the original key.
+		// Not a dictionary, or one with no usable keyid.
 		{[]string{"1"}, "main"},
 		{[]string{"?1"}, "main"},
 		{[]string{"?0"}, "main"},

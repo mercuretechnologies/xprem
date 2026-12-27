@@ -3,12 +3,15 @@ package services
 import (
 	"context"
 	"maps"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 	"xprem/config"
 	"xprem/internal/auditlog"
 	"xprem/internal/crypto"
 	"xprem/internal/keyStore"
+	"xprem/internal/repository"
 	"xprem/internal/validation"
 
 	"github.com/google/uuid"
@@ -27,10 +30,7 @@ func SigningKeyIDs(app config.AppConfig) []string {
 	return ids
 }
 
-func (s *AppService) GenerateSigningKey(ctx context.Context, app config.AppConfig) (string, error) {
-	if app.Keys.Mode != config.KeysModeDatabase {
-		return "", validation.Errorf("keys.mode", "only database-managed signing keys can be generated here")
-	}
+func (s *AppService) generateSigningKey(ctx context.Context, app config.AppConfig) (string, error) {
 	id := uuid.NewString()
 	public, private, err := crypto.GenerateRSAKeyPair()
 	if err != nil {
@@ -51,9 +51,101 @@ func (s *AppService) GenerateSigningKey(ctx context.Context, app config.AppConfi
 	return id, nil
 }
 
+func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, publicSecret, privateSecret string) (string, error) {
+	switch app.Keys.Mode {
+	case config.KeysModeDatabase:
+		if publicSecret != "" || privateSecret != "" {
+			return "", validation.Errorf("keys.mode", "a database app generates its signing keys: send no secret name")
+		}
+		return s.generateSigningKey(ctx, app)
+	case config.KeysModeAWSSM, config.KeysModeGCPSM:
+		if !config.IsDBMode() {
+			return "", repository.ErrNotSupportedInStatelessMode
+		}
+	default:
+		return "", validation.Errorf("keys.mode",
+			"a %s app signs with the one key of its configuration: only database, aws-secrets-manager and gcp-secret-manager apps can add a signing key", app.Keys.Mode)
+	}
+	key := config.SigningKey{
+		PublicSecret:  strings.TrimSpace(publicSecret),
+		PrivateSecret: strings.TrimSpace(privateSecret),
+		CreatedAt:     time.Now().UnixMilli(),
+	}
+	if err := checkSecretSigningKey(app, key); err != nil {
+		return "", err
+	}
+	id := uuid.NewString()
+	if err := s.appRepo.AddSigningKey(ctx, app.Id, id, key); err != nil {
+		return "", err
+	}
+	s.signingKeyChanged(ctx, app, id, auditlog.ActionSigningKeyAdded)
+	return id, nil
+}
+
+func checkSecretSigningKey(app config.AppConfig, key config.SigningKey) error {
+	public, err := readNewKeySecret(app.Keys.Mode, "publicSecret", key.PublicSecret)
+	if err != nil {
+		return err
+	}
+	private, err := readNewKeySecret(app.Keys.Mode, "privateSecret", key.PrivateSecret)
+	if err != nil {
+		return err
+	}
+	publicKey, err := crypto.ParseRSAPublicKeyPEM(public)
+	if err != nil {
+		return validation.Errorf("publicSecret", "secret %q is not a PEM-encoded RSA public key", key.PublicSecret)
+	}
+	privateKey, err := crypto.ParseRSAPrivateKeyPEM(private)
+	if err != nil {
+		return validation.Errorf("privateSecret", "secret %q is not a PEM-encoded RSA private key", key.PrivateSecret)
+	}
+	if !privateKey.PublicKey.Equal(publicKey) {
+		return validation.Errorf("publicSecret", "the public key in secret %q does not match the private key in secret %q",
+			key.PublicSecret, key.PrivateSecret)
+	}
+	// A pair can parse and match, and still be one Go refuses to sign with.
+	if _, err := signingCertificate(public, private, app.Name, time.UnixMilli(key.CreatedAt)); err != nil {
+		return validation.Errorf("privateSecret", "the key in secret %q cannot sign: %v", key.PrivateSecret, err)
+	}
+	for _, id := range SigningKeyIDs(app) {
+		// Compared by the half that signs. A key whose private half cannot be
+		// read signs nothing, and is not compared.
+		_, name := keyStore.SecretNames(app, id)
+		known, err := keyStore.ReadSecret(app.Keys.Mode, name, false)
+		if err != nil {
+			continue
+		}
+		if knownKey, err := crypto.ParseRSAPrivateKeyPEM(known); err == nil && knownKey.PublicKey.Equal(publicKey) {
+			return validation.Errorf("publicSecret", "this key pair is already signing key %q of the app", id)
+		}
+	}
+	return nil
+}
+
+// What Secrets Manager accepts in a name or an ARN. Anything else is neither
+// sent to the manager nor echoed: it may be a key pasted in place of its name.
+var awsSecretID = regexp.MustCompile(`^[A-Za-z0-9/_+=.@:-]+$`)
+
+func readNewKeySecret(mode config.KeysMode, field, name string) (string, error) {
+	if name == "" {
+		return "", validation.Errorf(field, "the name of the secret that holds this half of the key is required")
+	}
+	if mode == config.KeysModeGCPSM && config.ValidateGCPSecretVersionName(name, field) != nil {
+		return "", validation.Errorf(field, "must be a version resource name (projects/{project}/secrets/{secret}/versions/{version})")
+	}
+	if mode == config.KeysModeAWSSM && !awsSecretID.MatchString(name) {
+		return "", validation.Errorf(field, "must be the name or the ARN of a secret")
+	}
+	value, err := keyStore.ReadSecret(mode, name, true)
+	if err != nil {
+		return "", validation.Errorf(field, "secret %q could not be read: check the name and that the server can access it", name)
+	}
+	return value, nil
+}
+
 func (s *AppService) RetireSigningKey(ctx context.Context, app config.AppConfig, keyID string) error {
-	if app.Keys.Mode != config.KeysModeDatabase {
-		return validation.Errorf("keys.mode", "only database-managed signing keys can be retired here")
+	if !app.Keys.Mode.RotatesSigningKeys() {
+		return validation.Errorf("keys.mode", "a %s app signs with the one key of its configuration: it has no signing key to retire", app.Keys.Mode)
 	}
 	if !app.HasSigningKey(keyID) {
 		return keyStore.ErrUnknownSigningKey

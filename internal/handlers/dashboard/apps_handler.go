@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"xprem/config"
@@ -107,6 +108,12 @@ func (h *AppHandler) GetAppHandler(w http.ResponseWriter, r *http.Request) {
 	app := services.AppFromContext(r.Context())
 	if app == nil {
 		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
+		return
+	}
+	// Not cached: this view lists the secrets of each signing key, and a key
+	// added or retired on one replica cannot evict the caches of the others.
+	if app.Keys.Mode == config.KeysModeAWSSM || app.Keys.Mode == config.KeysModeGCPSM {
+		handlers.RenderJSON(w, http.StatusOK, h.appService.PresentApp(r.Context(), *app))
 		return
 	}
 	cache := cache2.GetCache()
@@ -258,8 +265,7 @@ func (h *AppHandler) DownloadAppCertificateHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	// The key comes from the path, and /certificate carries none: it has only
-	// ever served the main certificate.
+	// /certificate has no KEY_ID: it serves the main certificate.
 	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app, mux.Vars(r)["KEY_ID"])
 	if err != nil {
 		// A "latest" secret version can move after the app was created.
@@ -288,6 +294,8 @@ func renderSigningKeyError(w http.ResponseWriter, err error) {
 		handlers.RenderError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, repository.ErrSigningKeysChanged):
 		handlers.RenderError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, repository.ErrNotSupportedInStatelessMode):
+		handlers.RenderError(w, http.StatusBadRequest, "Signing keys can only be added or retired with the database control plane.")
 	default:
 		log.Printf("Signing key operation failed: %v", err)
 		handlers.RenderError(w, http.StatusInternalServerError, "Could not access the app signing keys.")
@@ -303,13 +311,22 @@ func (h *AppHandler) ListSigningKeysHandler(w http.ResponseWriter, r *http.Reque
 	handlers.RenderJSON(w, http.StatusOK, services.SigningKeyIDs(*app))
 }
 
-func (h *AppHandler) GenerateSigningKeyHandler(w http.ResponseWriter, r *http.Request) {
+func (h *AppHandler) AddSigningKeyHandler(w http.ResponseWriter, r *http.Request) {
 	app := services.AppFromContext(r.Context())
 	if app == nil {
 		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
 		return
 	}
-	keyID, err := h.appService.GenerateSigningKey(r.Context(), *app)
+	var secrets struct {
+		PublicSecret  string `json:"publicSecret"`
+		PrivateSecret string `json:"privateSecret"`
+	}
+	// A database app sends no body: its key is generated.
+	if err := json.NewDecoder(r.Body).Decode(&secrets); err != nil && !errors.Is(err, io.EOF) {
+		handlers.RenderError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	keyID, err := h.appService.AddSigningKey(r.Context(), *app, secrets.PublicSecret, secrets.PrivateSecret)
 	if err != nil {
 		renderSigningKeyError(w, err)
 		return

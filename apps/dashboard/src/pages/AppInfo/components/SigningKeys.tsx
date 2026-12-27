@@ -1,33 +1,63 @@
-import { useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { DeleteDialog } from '@/components/ui/delete-dialog';
+import { SecretField, SecretFields } from '@/components/app-creation/keys-mode-selector';
 import { useAppPermission } from '@/ee/lib/PermissionsContext';
 import { useToast } from '@/hooks/use-toast';
-import { api, describeApiError } from '@/lib/api';
+import { api, describeApiError, KeysMode, SigningKeySecrets } from '@/lib/api';
+
+const SECRET_FIELDS = {
+  'aws-secrets-manager': {
+    manager: 'AWS',
+    label: 'AWS Secret ID',
+    placeholder: 'arn:aws:secretsmanager:...',
+  },
+  'gcp-secret-manager': {
+    manager: 'Google Cloud',
+    label: 'Secret version name',
+    placeholder: 'projects/my-project/secrets/my-secret/versions/1',
+  },
+};
 
 export function SigningKeys({
   appId,
-  databaseManaged,
+  mode,
+  secrets,
 }: {
   appId: string;
-  databaseManaged: boolean;
+  mode: KeysMode;
+  secrets?: Record<string, SigningKeySecrets>;
 }) {
   const canRead = useAppPermission('certificate:read', 'admin-only');
-  const canManage = useAppPermission('certificate:manage', 'admin-only') && databaseManaged;
+  const canManage = useAppPermission('certificate:manage', 'admin-only');
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ['signingKeys', appId];
   const keys = useQuery({ queryKey, queryFn: () => api.listSigningKeys(appId) });
   const [retiring, setRetiring] = useState<string>();
+  const secretFields =
+    mode === 'database' ? undefined : SECRET_FIELDS[mode as keyof typeof SECRET_FIELDS];
+  const [adding, setAdding] = useState(false);
+  const [publicSecret, setPublicSecret] = useState('');
+  const [privateSecret, setPrivateSecret] = useState('');
   const reportError = (error: unknown) =>
     toast({ ...describeApiError(error, 'Signing key request failed'), variant: 'destructive' });
 
-  const generate = useMutation({
-    mutationFn: () => api.generateSigningKey(appId),
+  const add = useMutation({
+    mutationFn: (named?: SigningKeySecrets) => api.addSigningKey(appId, named),
     onSuccess: ({ keyId }) => {
-      toast({ title: 'Signing key generated', description: keyId });
-      return queryClient.invalidateQueries({ queryKey });
+      toast({
+        title: secretFields ? 'Signing key added' : 'Signing key generated',
+        description: keyId,
+      });
+      setAdding(false);
+      setPublicSecret('');
+      setPrivateSecret('');
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: ['appDetails', appId] }),
+      ]);
     },
     onError: reportError,
   });
@@ -38,7 +68,11 @@ export function SigningKeys({
       toast({ title: 'Signing key retired' });
     },
     onError: reportError,
-    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: ['appDetails', appId] }),
+      ]),
   });
   const download = async (id: string) => {
     try {
@@ -52,6 +86,10 @@ export function SigningKeys({
     } catch (error) {
       reportError(error);
     }
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    add.mutate({ publicSecret: publicSecret.trim(), privateSecret: privateSecret.trim() });
   };
 
   return (
@@ -69,7 +107,16 @@ export function SigningKeys({
       <ul className="divide-y">
         {keys.data?.map(id => (
           <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-            <code className="select-all break-all text-xs">{id}</code>
+            <div className="min-w-0 space-y-1">
+              <code className="select-all break-all text-xs">{id}</code>
+              {secrets?.[id] && (
+                <p className="break-all font-mono text-xs text-muted-foreground">
+                  {secrets[id].publicSecret}
+                  <br />
+                  {secrets[id].privateSecret}
+                </p>
+              )}
+            </div>
             <div className="flex gap-2">
               {canRead && (
                 <Button variant="outline" size="sm" onClick={() => download(id)}>
@@ -85,10 +132,54 @@ export function SigningKeys({
           </li>
         ))}
       </ul>
-      {canManage && (
-        <Button size="sm" onClick={() => generate.mutate()} disabled={generate.isPending}>
-          {generate.isPending ? 'Generating…' : 'Generate signing key'}
+      {canManage && !secretFields && (
+        <Button size="sm" onClick={() => add.mutate(undefined)} disabled={add.isPending}>
+          {add.isPending ? 'Generating…' : 'Generate signing key'}
         </Button>
+      )}
+      {canManage && secretFields && !adding && (
+        <Button size="sm" onClick={() => setAdding(true)}>
+          Add key
+        </Button>
+      )}
+      {canManage && secretFields && adding && (
+        <form onSubmit={submit} className="space-y-3">
+          <SecretFields>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              The key is fetched from two secrets you manage in {secretFields.manager}: an RSA key
+              pair in PEM format. Create them first, nothing is created or changed there.
+            </p>
+            <SecretField
+              id="publicSecret"
+              label={`${secretFields.label} (Public Key)`}
+              placeholder={secretFields.placeholder}
+              value={publicSecret}
+              onChange={setPublicSecret}
+              disabled={add.isPending}
+            />
+            <SecretField
+              id="privateSecret"
+              label={`${secretFields.label} (Private Key)`}
+              placeholder={secretFields.placeholder}
+              value={privateSecret}
+              onChange={setPrivateSecret}
+              disabled={add.isPending}
+            />
+          </SecretFields>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" size="sm" disabled={add.isPending}>
+              {add.isPending ? 'Checking…' : 'Add key'}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setAdding(false)}
+              disabled={add.isPending}>
+              Cancel
+            </Button>
+          </div>
+        </form>
       )}
       <DeleteDialog
         isOpen={retiring !== undefined}
@@ -100,6 +191,7 @@ export function SigningKeys({
         title="Retire signing key"
         resourceName={retiring}
         descriptionText="Builds using this certificate will stop receiving signed updates. Retiring this key is permanent."
+        action="retire"
         confirmButtonText="Retire key"
         isDeletingButtonText="Retiring…"
       />

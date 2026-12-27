@@ -103,8 +103,11 @@ export type AuditEventsPage = {
   count: number;
 };
 
+export type SigningKeySecrets = { publicSecret: string; privateSecret: string };
+
 export type AppDetails = AppDescriptor & {
   keys: KeysConfig;
+  additionalSigningKeys?: Record<string, SigningKeySecrets>;
   gitUrl?: string;
   createdAt?: number;
 };
@@ -1661,9 +1664,7 @@ export class ApiClient {
     });
   }
 
-  // The one route that answers something other than JSON. The key ID is part
-  // of the path: during an upgrade, a server that predates rotation answers 404
-  // here, where it would ignore a parameter and return the main certificate.
+  // The one route that answers something other than JSON.
   public async downloadAppCertificate(appId: string, keyId: string): Promise<string> {
     return this.request<string>(
       `/api/apps/${encodeURIComponent(appId)}/signing-keys/${encodeURIComponent(keyId)}/certificate`,
@@ -1676,9 +1677,11 @@ export class ApiClient {
     return this.request<string[]>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`);
   }
 
-  public async generateSigningKey(appId: string) {
+  public async addSigningKey(appId: string, secrets?: SigningKeySecrets) {
     return this.request<{ keyId: string }>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(secrets ?? {}),
     });
   }
 

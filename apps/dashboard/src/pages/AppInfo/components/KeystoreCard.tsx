@@ -20,6 +20,10 @@ const KeyPathRow = ({ label, value }: { label: string; value?: string }) => (
 );
 
 export const KeystoreCard = ({ isLoading, appData, showCertificates }: KeystoreCardProps) => {
+  // A retired main key leaves no secret to show.
+  const hasMainSecrets = !!(
+    appData?.keys?.privateSecretId || appData?.keys?.privateSecretVersionName
+  );
   return (
     <Card>
       <CardContent className="space-y-4 p-5">
@@ -49,14 +53,14 @@ export const KeystoreCard = ({ isLoading, appData, showCertificates }: KeystoreC
               </div>
             )}
 
-            {appData?.keys?.mode === 'aws-secrets-manager' && (
+            {appData?.keys?.mode === 'aws-secrets-manager' && hasMainSecrets && (
               <div className="space-y-3 border-t pt-4">
                 <KeyPathRow label="Public key secret ID" value={appData.keys.publicSecretId} />
                 <KeyPathRow label="Private key secret ID" value={appData.keys.privateSecretId} />
               </div>
             )}
 
-            {appData?.keys?.mode === 'gcp-secret-manager' && (
+            {appData?.keys?.mode === 'gcp-secret-manager' && hasMainSecrets && (
               <div className="space-y-3 border-t pt-4">
                 <KeyPathRow
                   label="Public key secret version"
@@ -73,7 +77,8 @@ export const KeystoreCard = ({ isLoading, appData, showCertificates }: KeystoreC
               <SigningKeys
                 key={appData.id}
                 appId={appData.id}
-                databaseManaged={appData.keys?.mode === 'database'}
+                mode={appData.keys?.mode}
+                secrets={appData.additionalSigningKeys}
               />
             )}
           </div>

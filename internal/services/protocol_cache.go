@@ -23,9 +23,7 @@ import (
 const (
 	signatureCacheTTLSeconds = 3600
 	appConfigCacheTTLSeconds = 10
-	// A generation only has to outlive the entries written under the one
-	// before it, so past appConfigCacheTTLSeconds this TTL only reclaims
-	// storage.
+	// Past appConfigCacheTTLSeconds this TTL only reclaims storage.
 	appConfigGenerationCacheTTLSeconds = 3600
 	// 5s keeps a channel remap or rollout promote near-instant for devices.
 	channelMappingCacheTTLSeconds = 5
@@ -65,14 +63,9 @@ func appConfigGenerationCacheKey(appId string) string {
 	return cache2.Key("app-config-generation", appId)
 }
 
-// forgetAppConfig moves the app to a new generation, and with it to a new
-// cache key. Deleting the entry is not enough: a refill that read the row
-// before the write committed can store it after the delete, and a retired key
-// would keep signing for a whole TTL. Such a refill now lands under the
-// generation it read first, which nobody reads any more.
-//
-// With a local cache and several replicas this only reaches the process that
-// handled the write; appConfigCacheTTLSeconds bounds the others.
+// forgetAppConfig moves the app to a new cache key. Deleting the entry is not
+// enough: a refill that read the row before the write committed can store it
+// after the delete, and a retired key would keep signing for a whole TTL.
 func forgetAppConfig(appId string) {
 	ttl := appConfigGenerationCacheTTLSeconds
 	_ = cache2.GetCache().Set(appConfigGenerationCacheKey(appId), uuid.NewString(), &ttl)
@@ -144,8 +137,7 @@ func (s *ExpoProtocolService) cachedAppConfig(ctx context.Context, appId string)
 		return s.appRepo.GetAppByID(ctx, appId)
 	}
 	appCache := cache2.GetCache()
-	// The generation is read before the repository, never after: see
-	// forgetAppConfig.
+	// Read before the repository, never after: see forgetAppConfig.
 	cacheKey := appConfigCacheKey(appId, appCache.Get(appConfigGenerationCacheKey(appId)))
 	if appConfig, ok := cache2.GetJSON[config.AppConfig](appCache, cacheKey); ok {
 		return appConfig, nil

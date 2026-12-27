@@ -20,22 +20,32 @@ WHERE id = $1;
 UPDATE apps
 SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[@key_id::text], @key_pair::jsonb),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = @app_id AND keys_mode = 'database' AND @key_id <> 'main'
-  AND NOT (additional_signing_keys ? @key_id);
+WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+  AND @key_id <> 'main' AND NOT (additional_signing_keys ? @key_id)
+  -- Two requests adding the same secrets at once must not both succeed.
+  AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
+                  WHERE known.value->>'privateSecret' = @key_pair::jsonb->>'privateSecret');
 
 -- name: RetireAppSigningKey :execrows
 -- Check the other active keys on the row being updated. Two operators retiring
 -- different keys concurrently cannot both remove the last usable key.
+-- concat skips NULLs: the main key exists while its mode's private half is set.
 UPDATE apps
 SET sealed_public_key = CASE WHEN @key_id::text = 'main' THEN NULL ELSE sealed_public_key END,
     sealed_private_key = CASE WHEN @key_id = 'main' THEN NULL ELSE sealed_private_key END,
+    aws_secret_id_public = CASE WHEN @key_id = 'main' THEN NULL ELSE aws_secret_id_public END,
+    aws_secret_id_private = CASE WHEN @key_id = 'main' THEN NULL ELSE aws_secret_id_private END,
+    gcp_secret_version_name_public = CASE WHEN @key_id = 'main' THEN NULL ELSE gcp_secret_version_name_public END,
+    gcp_secret_version_name_private = CASE WHEN @key_id = 'main' THEN NULL ELSE gcp_secret_version_name_private END,
     additional_signing_keys = additional_signing_keys - @key_id::text,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = @app_id AND keys_mode = 'database'
+WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
   AND CASE WHEN @key_id = 'main'
-      THEN sealed_private_key <> '' AND additional_signing_keys <> '{}'::jsonb
+      THEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+           AND additional_signing_keys <> '{}'::jsonb
       ELSE additional_signing_keys ? @key_id AND
-           (sealed_private_key <> '' OR additional_signing_keys - @key_id::text <> '{}'::jsonb)
+           (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+            OR additional_signing_keys - @key_id::text <> '{}'::jsonb)
       END;
 
 -- name: UpdateAppNameByID :execresult

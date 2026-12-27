@@ -14,10 +14,8 @@ import { isExpoInstalled } from '../lib/package';
 import { confirmAsync, promptAsync } from '../lib/prompts';
 import { ensurePrivateKeyIgnored, isValidUpdateUrl } from '../lib/utils';
 
-// A certificate does not carry its key ID, and a build that asks for another
-// key never accepts an update. The certificate already configured keeps its
-// ID, however its path is spelled. For a new one, the dashboard names the file
-// it downloads certificate-<key ID>.pem; anything else is the original key.
+// A certificate does not carry its key ID. The one already configured keeps
+// its ID; the dashboard names a download certificate-<key ID>.pem.
 function initialCodeSigningKeyId(
   projectDir: string,
   config: ExpoConfig,
@@ -91,7 +89,9 @@ export default class Init extends Command {
       type: 'confirm',
     });
     if (!confirmed) {
-      Log.fail('You need to generate your certificates first by using npx eoas generate-certs');
+      Log.fail(
+        'You need your certificate first: generate one with npx eoas generate-certs, or download the certificate of a signing key from the dashboard (App info → Signing keys)'
+      );
       return;
     }
     const { codeSigningCertificatePath } = await promptAsync({
@@ -123,7 +123,7 @@ export default class Init extends Command {
     });
     const { codeSigningKeyId } = await promptAsync({
       message:
-        'Enter the key ID of this certificate: main, or the ID the dashboard shows for a rotated key.\n' +
+        'Enter the key ID of this certificate: main, or the ID the dashboard shows for a key generated there or added from AWS Secrets Manager or Google Secret Manager.\n' +
         '  A build that asks for another key ID never accepts an update.',
       name: 'codeSigningKeyId',
       type: 'text',

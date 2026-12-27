@@ -222,7 +222,10 @@ func (s *AppService) GetAppByID(ctx context.Context, appId string) (config.AppCo
 // PresentApp is the dashboard view of an app: secrets stripped, key paths
 // masked, display name resolved.
 func (s *AppService) PresentApp(ctx context.Context, app config.AppConfig) config.AppConfig {
-	app.AdditionalSigningKeys = nil
+	// The secret manager modes keep theirs: they only hold secret names.
+	if app.Keys.Mode == config.KeysModeDatabase {
+		app.AdditionalSigningKeys = nil
+	}
 	app.AccessToken = ""
 	app.Keys.SealedPrivateKey = ""
 	app.Keys.SealedPublicKey = ""
@@ -307,19 +310,17 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 	if keyID == "" {
 		keyID = config.MainSigningKeyID
 	}
-	if app.Keys.Mode != config.KeysModeDatabase && app.Keys.Mode != config.KeysModeGCPSM {
-		return "", validation.Errorf("keys.mode", "certificate download requires database or gcp-secret-manager keys")
+	if !app.Keys.Mode.RotatesSigningKeys() {
+		return "", validation.Errorf("keys.mode", "certificate download requires database, aws-secrets-manager or gcp-secret-manager keys")
+	}
+	// A stateless app has no creation date to start a certificate from.
+	if app.Keys.Mode == config.KeysModeAWSSM && !config.IsDBMode() {
+		return "", validation.Errorf("keys.mode", "certificate download requires the database control plane")
 	}
 	if !app.HasSigningKey(keyID) {
 		return "", keyStore.ErrUnknownSigningKey
 	}
-	var certificate string
-	var err error
-	if keyID == config.MainSigningKeyID {
-		certificate, err = signingCertificate(keyStore.GetPublicExpoKey(app), keyStore.GetPrivateExpoKey(app), app.Name, time.UnixMilli(int64(app.CreatedAt)))
-	} else {
-		certificate, err = keyStore.RotatedCertificate(app, keyID)
-	}
+	certificate, err := certificateOf(app, keyID)
 	if err != nil {
 		return "", err
 	}
@@ -333,6 +334,25 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 		Metadata:      map[string]any{"key_id": keyID},
 	})
 	return certificate, nil
+}
+
+func certificateOf(app config.AppConfig, keyID string) (string, error) {
+	createdAt := int64(app.CreatedAt)
+	if app.Keys.Mode == config.KeysModeDatabase {
+		if keyID != config.MainSigningKeyID {
+			return keyStore.RotatedCertificate(app, keyID)
+		}
+		return signingCertificate(keyStore.GetPublicExpoKey(app), keyStore.GetPrivateExpoKey(app), app.Name, time.UnixMilli(createdAt))
+	}
+	// Not GetPublicExpoKey: an unreadable aws-secrets-manager key exits there.
+	public, private, err := keyStore.SecretKeyPair(app, keyID)
+	if err != nil {
+		return "", err
+	}
+	if keyID != config.MainSigningKeyID {
+		createdAt = app.AdditionalSigningKeys[keyID].CreatedAt
+	}
+	return signingCertificate(public, private, app.Name, time.UnixMilli(createdAt))
 }
 
 func signingCertificate(publicKey, privateKey, name string, createdAt time.Time) (string, error) {

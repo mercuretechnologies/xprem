@@ -137,11 +137,8 @@ func requestedBranch(r *http.Request) string {
 	return branchName
 }
 
-// Expo sends a structured dictionary naming the key it expects. Any other
-// value asking for a signature ("true", "1", a keyid that is not a string)
-// gets the original key, as every non-empty value did before keys could
-// rotate: refusing it would take updates away from a client whose only fault
-// is the syntax of its header.
+// A value that is not a dictionary with a string keyid ("true", "1") still
+// asks for a signature: it gets the original key.
 func requestedSigningKey(header []string) string {
 	if len(header) == 0 || (len(header) == 1 && header[0] == "") {
 		return ""

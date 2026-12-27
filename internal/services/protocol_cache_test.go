@@ -59,8 +59,7 @@ func (r *racingAppRepo) RetireSigningKey(_ context.Context, _, keyID string) err
 }
 
 // A refill that read the app before a retire committed stores it after the
-// invalidation. Nothing may read that entry: the retired key would keep
-// signing until it expires.
+// invalidation: nothing may read that entry.
 func TestAppConfigRefillRacingARetireIsNeverServed(t *testing.T) {
 	t.Setenv("DB_URL", "postgres://stub")
 	ctx := context.Background()

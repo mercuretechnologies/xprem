@@ -17,12 +17,14 @@ import (
 	"time"
 	"xprem/config"
 	"xprem/internal/bucket"
+	"xprem/internal/crypto"
 	"xprem/internal/database"
 	"xprem/internal/database/postgres/pgdb"
 	"xprem/internal/handlers"
 	"xprem/internal/keyStore"
 	"xprem/internal/repository"
 	"xprem/internal/services"
+	"xprem/internal/services/signingkeytest"
 
 	"github.com/dunglas/httpsfv"
 	"github.com/google/uuid"
@@ -30,6 +32,12 @@ import (
 )
 
 func TestSigningCertificateRotation(t *testing.T) {
+	for _, mode := range []config.KeysMode{config.KeysModeDatabase, config.KeysModeAWSSM} {
+		t.Run(string(mode), func(t *testing.T) { rotateSigningCertificate(t, mode) })
+	}
+}
+
+func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	ctx := t.Context()
 	_, pool := setupBranchStore(t)
 	t.Setenv("DB_URL", os.Getenv("TEST_DATABASE_URL"))
@@ -37,9 +45,28 @@ func TestSigningCertificateRotation(t *testing.T) {
 	engine := &database.Engine{DB: pool, Queries: pgdb.New(pool)}
 	apps := repository.NewPostgresAppRepository(engine)
 	service := services.NewAppService(apps)
-	id, err := service.CreateApp(ctx, "rotation", config.KeysConfig{Mode: config.KeysModeDatabase})
+	keys := config.KeysConfig{Mode: mode}
+	var nextPublicSecret, nextPrivateSecret string
+	if mode == config.KeysModeAWSSM {
+		set := signingkeytest.UseAWSSecrets(t)
+		keyPairSecrets := func(name string) (string, string) {
+			public, private, err := crypto.GenerateRSAKeyPair()
+			require.NoError(t, err)
+			name = uuid.NewString() + "/" + name
+			set(name+"-public", public)
+			set(name+"-private", private)
+			return name + "-public", name + "-private"
+		}
+		keys.PublicSecretId, keys.PrivateSecretId = keyPairSecrets("main")
+		nextPublicSecret, nextPrivateSecret = keyPairSecrets("next")
+	}
+	id, err := service.CreateApp(ctx, "rotation", keys)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, apps.DeleteAppByID(context.Background(), id)) })
+	if mode == config.KeysModeAWSSM {
+		// A key whose secrets this replica never read and cannot read.
+		require.NoError(t, apps.AddSigningKey(ctx, id, "gone", config.SigningKey{PublicSecret: "gone-public", PrivateSecret: "gone-private"}))
+	}
 	_, err = pool.Exec(ctx, "UPDATE apps SET created_at = now() - interval '9 years' WHERE id = $1", id)
 	require.NoError(t, err)
 	branches := repository.NewPostgresBranchRepository(engine)
@@ -99,7 +126,7 @@ func TestSigningCertificateRotation(t *testing.T) {
 	require.Equal(t, directive, verify("1", "main", main))
 	app, err := apps.GetAppByID(ctx, id)
 	require.NoError(t, err)
-	nextID, err := service.GenerateSigningKey(ctx, app)
+	nextID, err := service.AddSigningKey(ctx, app, nextPublicSecret, nextPrivateSecret)
 	require.NoError(t, err)
 	next := certificate(nextID)
 	require.True(t, next.NotAfter.After(time.Now().AddDate(9, 0, 0)))
@@ -126,8 +153,20 @@ func TestSigningCertificateRotation(t *testing.T) {
 
 	app, err = apps.GetAppByID(ctx, id)
 	require.NoError(t, err)
+	if mode == config.KeysModeAWSSM {
+		// A request racing the one above passed the same checks.
+		raced := config.SigningKey{PublicSecret: nextPublicSecret, PrivateSecret: nextPrivateSecret}
+		require.ErrorIs(t, apps.AddSigningKey(ctx, id, uuid.NewString(), raced), repository.ErrSigningKeysChanged)
+		// It fails alone: the server and the other keys carry on.
+		require.Equal(t, http.StatusInternalServerError, poll(`sig, keyid="gone"`).Code)
+		require.Equal(t, manifest, verify(nextHeader, nextID, next))
+		require.NoError(t, service.RetireSigningKey(ctx, app, "gone"))
+		app, err = apps.GetAppByID(ctx, id)
+		require.NoError(t, err)
+	} else {
+		require.Empty(t, service.PresentApp(ctx, app).AdditionalSigningKeys)
+	}
 	require.ElementsMatch(t, []string{"main", nextID}, services.SigningKeyIDs(app))
-	require.Empty(t, service.PresentApp(ctx, app).AdditionalSigningKeys)
 	require.NoError(t, service.RetireSigningKey(ctx, app, "main"))
 	require.Equal(t, http.StatusNotAcceptable, poll("true").Code)
 	require.Equal(t, http.StatusNotAcceptable, poll(`sig, keyid="main"`).Code)
@@ -141,27 +180,34 @@ func TestConcurrentSigningKeyRetirementsKeepOneKey(t *testing.T) {
 	_, pool := setupBranchStore(t)
 	apps := repository.NewPostgresAppRepository(&database.Engine{DB: pool, Queries: pgdb.New(pool)})
 	ctx := t.Context()
-	mode, sealed := "database", "sealed"
-	id, err := apps.InsertApp(ctx, repository.InsertAppParameters{
-		ID: uuid.NewString(), Name: "retire", KeysMode: &mode, SealedPrivateKey: &sealed, SealedPublicKey: &sealed,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, apps.DeleteAppByID(context.Background(), id)) })
-	require.NoError(t, apps.AddSigningKey(ctx, id, "next", config.SigningKey{SealedCertificate: sealed, SealedPrivateKey: sealed}))
+	key := "key"
+	for mode, main := range map[string]repository.InsertAppParameters{
+		"database":            {SealedPrivateKey: &key, SealedPublicKey: &key},
+		"aws-secrets-manager": {AwsSecretIDPrivate: &key, AwsSecretIDPublic: &key},
+		"gcp-secret-manager":  {GcpSecretVersionNamePrivate: &key, GcpSecretVersionNamePublic: &key},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			main.ID, main.Name, main.KeysMode = uuid.NewString(), "retire", &mode
+			id, err := apps.InsertApp(ctx, main)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, apps.DeleteAppByID(context.Background(), id)) })
+			require.NoError(t, apps.AddSigningKey(ctx, id, "next", config.SigningKey{}))
 
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for _, keyID := range []string{"main", "next"} {
-		go func() {
-			<-start
-			results <- apps.RetireSigningKey(ctx, id, keyID)
-		}()
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			for _, keyID := range []string{"main", "next"} {
+				go func() {
+					<-start
+					results <- apps.RetireSigningKey(ctx, id, keyID)
+				}()
+			}
+			close(start)
+			first, second := <-results, <-results
+			require.True(t, (first == nil && errors.Is(second, repository.ErrSigningKeysChanged)) ||
+				(second == nil && errors.Is(first, repository.ErrSigningKeysChanged)), "retirements returned %v and %v", first, second)
+			app, err := apps.GetAppByID(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, services.SigningKeyIDs(app), 1)
+		})
 	}
-	close(start)
-	first, second := <-results, <-results
-	require.True(t, (first == nil && errors.Is(second, repository.ErrSigningKeysChanged)) ||
-		(second == nil && errors.Is(first, repository.ErrSigningKeysChanged)), "retirements returned %v and %v", first, second)
-	app, err := apps.GetAppByID(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, services.SigningKeyIDs(app), 1)
 }

@@ -163,10 +163,8 @@ func TestUpdateAppGitURLHandlerRejectsInvalidOrMissingGitURL(t *testing.T) {
 	require.Empty(t, repo.app.GitURL)
 }
 
-// The key a certificate download answers for comes from the path alone. A
-// parameter of /certificate selects nothing, exactly as on a server that
-// predates rotation: a caller must never be handed one certificate while
-// believing it asked for another.
+// A parameter of /certificate selects nothing, as on a server that predates
+// rotation: the key comes from the path alone.
 func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
 	master := make([]byte, 32)
 	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(master))
@@ -235,4 +233,34 @@ func TestDownloadAppCertificateHandlerRefusesAMismatchedKeyPair(t *testing.T) {
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "does not match its private key")
 	require.NotContains(t, recorder.Body.String(), "BEGIN")
+}
+
+type signingKeyRepo struct {
+	mutableAppRepo
+	added int
+}
+
+func (r *signingKeyRepo) AddSigningKey(context.Context, string, string, config.SigningKey) error {
+	r.added++
+	return nil
+}
+
+// Secret names sent for a database app are refused, not silently dropped.
+func TestAddSigningKeyTakesNoSecretNameForADatabaseApp(t *testing.T) {
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	app := config.AppConfig{Id: "app-1", Keys: config.KeysConfig{Mode: config.KeysModeDatabase}}
+	repo := &signingKeyRepo{}
+	handler := NewAppHandler(services.NewAppService(repo), nil)
+	for body, status := range map[string]int{
+		"":   http.StatusCreated,
+		"{}": http.StatusCreated,
+		`{"publicSecret":"public","privateSecret":"private"}`: http.StatusBadRequest,
+		"{": http.StatusBadRequest,
+	} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/signing-keys", strings.NewReader(body))
+		handler.AddSigningKeyHandler(recorder, request.WithContext(services.WithApp(request.Context(), app)))
+		require.Equal(t, status, recorder.Code, "body %q: %s", body, recorder.Body.String())
+	}
+	require.Equal(t, 2, repo.added)
 }

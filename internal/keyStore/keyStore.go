@@ -41,11 +41,59 @@ func PrivateSigningKey(app config.AppConfig, keyID string) (string, error) {
 		}
 		return private, nil
 	}
-	return openRotatedKey(app, keyID, false)
+	if app.Keys.Mode == config.KeysModeDatabase {
+		return openRotatedKey(app, keyID, false)
+	}
+	return ReadSecret(app.Keys.Mode, app.AdditionalSigningKeys[keyID].PrivateSecret, false)
 }
 
 func RotatedCertificate(app config.AppConfig, keyID string) (string, error) {
 	return openRotatedKey(app, keyID, true)
+}
+
+func SecretKeyPair(app config.AppConfig, keyID string) (public, private string, err error) {
+	publicName, privateName := SecretNames(app, keyID)
+	// The memo may predate a rotated key. The main key keeps it: a failed fresh
+	// read forgets the value, and aws.FetchSecret then exits.
+	fresh := keyID != config.MainSigningKeyID
+	if public, err = ReadSecret(app.Keys.Mode, publicName, fresh); err != nil {
+		return "", "", err
+	}
+	private, err = ReadSecret(app.Keys.Mode, privateName, fresh)
+	return public, private, err
+}
+
+func SecretNames(app config.AppConfig, keyID string) (public, private string) {
+	switch {
+	case keyID != config.MainSigningKeyID:
+		key := app.AdditionalSigningKeys[keyID]
+		return key.PublicSecret, key.PrivateSecret
+	case app.Keys.Mode == config.KeysModeAWSSM:
+		return app.Keys.PublicSecretId, app.Keys.PrivateSecretId
+	}
+	return app.Keys.PublicSecretVersionName, app.Keys.PrivateSecretVersionName
+}
+
+// ReadSecret never exits the process, unlike aws.FetchSecret: a rotated key
+// that became unreadable must only fail the requests that ask for it. fresh
+// skips the memo.
+func ReadSecret(mode config.KeysMode, name string, fresh bool) (string, error) {
+	var value string
+	var err error
+	switch {
+	case mode == config.KeysModeAWSSM && fresh:
+		value, err = aws.FetchFreshSecret(name)
+	case mode == config.KeysModeAWSSM:
+		value, err = aws.ReadSecret(name)
+	case mode == config.KeysModeGCPSM && fresh:
+		value, err = gcp.FetchFreshSecret(name)
+	case mode == config.KeysModeGCPSM:
+		value = gcp.FetchSecret(name)
+	}
+	if err != nil || value == "" {
+		return "", fmt.Errorf("secret %q could not be read", name)
+	}
+	return value, nil
 }
 
 func openRotatedKey(app config.AppConfig, keyID string, public bool) (string, error) {

@@ -18,8 +18,11 @@ const addAppSigningKey = `-- name: AddAppSigningKey :execrows
 UPDATE apps
 SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[$1::text], $2::jsonb),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $3 AND keys_mode = 'database' AND $1 <> 'main'
-  AND NOT (additional_signing_keys ? $1)
+WHERE id = $3 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+  AND $1 <> 'main' AND NOT (additional_signing_keys ? $1)
+  -- Two requests adding the same secrets at once must not both succeed.
+  AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
+                  WHERE known.value->>'privateSecret' = $2::jsonb->>'privateSecret')
 `
 
 type AddAppSigningKeyParams struct {
@@ -6024,13 +6027,19 @@ const retireAppSigningKey = `-- name: RetireAppSigningKey :execrows
 UPDATE apps
 SET sealed_public_key = CASE WHEN $1::text = 'main' THEN NULL ELSE sealed_public_key END,
     sealed_private_key = CASE WHEN $1 = 'main' THEN NULL ELSE sealed_private_key END,
+    aws_secret_id_public = CASE WHEN $1 = 'main' THEN NULL ELSE aws_secret_id_public END,
+    aws_secret_id_private = CASE WHEN $1 = 'main' THEN NULL ELSE aws_secret_id_private END,
+    gcp_secret_version_name_public = CASE WHEN $1 = 'main' THEN NULL ELSE gcp_secret_version_name_public END,
+    gcp_secret_version_name_private = CASE WHEN $1 = 'main' THEN NULL ELSE gcp_secret_version_name_private END,
     additional_signing_keys = additional_signing_keys - $1::text,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $2 AND keys_mode = 'database'
+WHERE id = $2 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
   AND CASE WHEN $1 = 'main'
-      THEN sealed_private_key <> '' AND additional_signing_keys <> '{}'::jsonb
+      THEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+           AND additional_signing_keys <> '{}'::jsonb
       ELSE additional_signing_keys ? $1 AND
-           (sealed_private_key <> '' OR additional_signing_keys - $1::text <> '{}'::jsonb)
+           (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+            OR additional_signing_keys - $1::text <> '{}'::jsonb)
       END
 `
 
@@ -6041,6 +6050,7 @@ type RetireAppSigningKeyParams struct {
 
 // Check the other active keys on the row being updated. Two operators retiring
 // different keys concurrently cannot both remove the last usable key.
+// concat skips NULLs: the main key exists while its mode's private half is set.
 func (q *Queries) RetireAppSigningKey(ctx context.Context, arg RetireAppSigningKeyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, retireAppSigningKey, arg.KeyID, arg.AppID)
 	if err != nil {
