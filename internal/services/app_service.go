@@ -279,17 +279,6 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig) (
 	}
 	publicKey := keyStore.GetPublicExpoKey(app)
 	privateKey := keyStore.GetPrivateExpoKey(app)
-	if app.Keys.Mode == config.KeysModeGCPSM {
-		// A certificate ends up in a build, which then only accepts that key:
-		// it is built from what Secret Manager holds now, not from the memo.
-		var err error
-		if publicKey, err = gcp.FetchFreshSecret(app.Keys.PublicSecretVersionName); err != nil {
-			return "", fmt.Errorf("failed to read secret %s: %w", app.Keys.PublicSecretVersionName, err)
-		}
-		if privateKey, err = gcp.FetchFreshSecret(app.Keys.PrivateSecretVersionName); err != nil {
-			return "", fmt.Errorf("failed to read secret %s: %w", app.Keys.PrivateSecretVersionName, err)
-		}
-	}
 	// Deterministic serial number by hashing the public key so it never changes
 	hash := sha256.Sum256([]byte(publicKey))
 	serialNumber := new(big.Int).SetBytes(hash[:8])
