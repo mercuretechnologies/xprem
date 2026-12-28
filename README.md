@@ -68,11 +68,13 @@ With the database control plane, apps whose keys are in the database, AWS Secret
 
 1. Open **App info → Signing keys**.
    - **Database**: select **Generate signing key**.
-   - **AWS or Google**: store a new RSA key pair in two secrets the server can read (`npx eoas generate-certs` creates one). An admin then selects **Add key** and enters the two secret names.
+   - **AWS or Google**: store a new RSA key pair in two secrets the server can read (`npx eoas generate-certs` creates one). An admin then selects **Add key** and enters the two secret names. On Google, use a numbered version, not `latest`.
 2. Download the new certificate and set it as `updates.codeSigningCertificate` in your app. Set `updates.codeSigningMetadata.keyid` to the new key ID.
 3. Ship a new native build before the old certificate expires, with a new `runtimeVersion` ([Expo guide](https://docs.expo.dev/eas-update/code-signing/#key-rotation)).
 4. Keep both keys while you support both builds. Each build gets updates signed with the key it asks for, and with `main` if it names none.
-5. Select **Retire** once the builds of the old key can stop receiving updates. Delete its secrets only once 10 seconds have passed, for every replica to follow, and no other app uses them.
+5. Select **Retire** once the builds of the old key can stop receiving updates. Wait 30 seconds for every replica to follow, then delete its secrets if no other app uses them.
+
+Never replace the value of a secret in place: add a new key instead.
 
 **Upgrade every replica first**, before you generate, add or retire a key. Do not roll back to a release without key rotation once a build ships with a new certificate or once `main` is retired: that build stops accepting updates, and an AWS app without `main` makes such a release exit when it signs.
 
