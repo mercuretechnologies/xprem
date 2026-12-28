@@ -73,6 +73,18 @@ func TestGetReadsAgainOnlyAfterThePauseThatFollowsAFailedFirstRead(t *testing.T)
 	assertEventuallyServes(t, cache, "key")
 }
 
+func TestGetReadsAgainAtOnceAfterAReadAsLongAsThePause(t *testing.T) {
+	cache, _ := newTestCache(time.Hour, func() (string, error) {
+		time.Sleep(20 * time.Millisecond)
+		return "", errOutage
+	}, answer("key"))
+	cache.retryPause = 20 * time.Millisecond
+
+	_, err := cache.Get(testSecret)
+	require.ErrorIs(t, err, errOutage)
+	assertServes(t, cache, "key")
+}
+
 func TestFreshReadsDuringThePauseAndEndsIt(t *testing.T) {
 	cache, _ := newTestCache(time.Hour, failure(errDenied), answer("key"))
 	_, err := cache.Get(testSecret)

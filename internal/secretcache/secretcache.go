@@ -79,9 +79,12 @@ func (c *Cache) Get(name string) (string, error) {
 		if last, ok := c.failures.Load(name); ok && time.Now().Before(last.(failedRead).retryAt) {
 			return "", last.(failedRead).err
 		}
+		// Counted from the start of the read: one that timed out has already
+		// made its callers wait.
+		retryAt := time.Now().Add(c.retryPause)
 		value, err := c.settle(name)
 		if err != nil {
-			c.failures.Store(name, failedRead{err: err, retryAt: time.Now().Add(c.retryPause)})
+			c.failures.Store(name, failedRead{err: err, retryAt: retryAt})
 		}
 		return value, err
 	})
