@@ -85,7 +85,7 @@ func FetchSecret(secretName string) string {
 // CheckSecret fails when Secrets Manager answers that the secret is not
 // readable. An outage is not a failure: a later FetchSecret reads again.
 func CheckSecret(secretName string) error {
-	_, err := ReadSecret(secretName)
+	_, err := ReadSecretWithoutRecordingFailure(secretName)
 	if err != nil && !secretReadIsTransient(err) {
 		return fmt.Errorf("secret %s is not readable: %w", secretName, err)
 	}

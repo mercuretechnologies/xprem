@@ -192,7 +192,6 @@ func TestCheckSecretFailsOnARefusalNotOnAnOutage(t *testing.T) {
 
 	assert.ErrorContains(t, CheckSecret(testSecretName), testSecretName)
 	status, code = http.StatusInternalServerError, "InternalServiceError"
-	secretCache.Clear()
 	assert.NoError(t, CheckSecret(testSecretName))
 }
 
