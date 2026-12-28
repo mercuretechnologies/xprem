@@ -124,7 +124,8 @@ func checkSecretSigningKey(app config.AppConfig, key config.SigningKey) error {
 
 // What Secrets Manager accepts in a name or an ARN. Anything else is neither
 // sent to the manager nor echoed: it may be a key pasted in place of its name.
-var awsSecretID = regexp.MustCompile(`^[A-Za-z0-9/_+=.@:-]+$`)
+// The length is what tells a base64 key: the longest ARN stays under 600.
+var awsSecretID = regexp.MustCompile(`^[A-Za-z0-9/_+=.@:-]{1,600}$`)
 
 func readNewKeySecret(mode config.KeysMode, field, name string) (string, error) {
 	if name == "" {

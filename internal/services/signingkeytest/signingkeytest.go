@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"log"
@@ -147,6 +148,7 @@ func Run(t *testing.T, mode config.KeysMode, name func(string) string, set func(
 		"halves of two pairs":           {name("other-public"), name("private"), "publicSecret", "does not match"},
 		"a key Go refuses to sign with": {name("weak-public"), name("weak-private"), "privateSecret", "cannot sign"},
 		"a key pasted as its name":      {name("public"), private, "privateSecret", "must be"},
+		"a base64 key as its name":      {name("public"), base64.StdEncoding.EncodeToString([]byte(private)), "privateSecret", "must be"},
 		"the main key":                  {name("main-public"), name("main-private"), "publicSecret", `already signing key "main"`},
 		"the main key in other secrets": {name("main-public-copy"), name("main-private-copy"), "publicSecret", `already signing key "main"`},
 	}
