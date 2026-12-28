@@ -175,7 +175,7 @@ func canSign(app config.AppConfig, keyID string) bool {
 }
 
 func (s *AppService) RetireSigningKey(ctx context.Context, app config.AppConfig, keyID string) error {
-	if !app.Keys.Mode.RotatesSigningKeys() {
+	if !app.Keys.Mode.SupportsAdditionalSigningKeys() {
 		return validation.Errorf("keys.mode", "a %s app signs with the one key of its configuration: it has no signing key to retire", app.Keys.Mode)
 	}
 	if !app.HasSigningKey(keyID) {

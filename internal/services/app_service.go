@@ -310,7 +310,7 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 	if keyID == "" {
 		keyID = config.MainSigningKeyID
 	}
-	if !app.Keys.Mode.RotatesSigningKeys() {
+	if !app.Keys.Mode.SupportsAdditionalSigningKeys() {
 		return "", validation.Errorf("keys.mode", "certificate download requires database, aws-secrets-manager or gcp-secret-manager keys")
 	}
 	// A stateless app has no creation date to start a certificate from.

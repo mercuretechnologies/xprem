@@ -114,7 +114,7 @@ type AppConfig struct {
 func (app AppConfig) HasSigningKey(id string) bool {
 	if id != MainSigningKeyID {
 		_, ok := app.AdditionalSigningKeys[id]
-		return ok && app.Keys.Mode.RotatesSigningKeys()
+		return ok && app.Keys.Mode.SupportsAdditionalSigningKeys()
 	}
 	// A retired main key leaves its private half empty.
 	switch app.Keys.Mode {
@@ -128,7 +128,7 @@ func (app AppConfig) HasSigningKey(id string) bool {
 	return true
 }
 
-func (mode KeysMode) RotatesSigningKeys() bool {
+func (mode KeysMode) SupportsAdditionalSigningKeys() bool {
 	return mode == KeysModeDatabase || mode == KeysModeAWSSM || mode == KeysModeGCPSM
 }
 
