@@ -2,12 +2,15 @@ package handlers
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"xprem/config"
 	cache2 "xprem/internal/cache"
@@ -174,8 +177,11 @@ func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
 	require.NoError(t, err)
 	sealedPrivate, err := crypto.SealAESGCM([]byte(private), master, keyStore.AppKeyAAD("app-1", false))
 	require.NoError(t, err)
-	next, err := keyStore.SealAdditionalKey("app-1", "next", "NEXT CERTIFICATE", "NEXT PRIVATE KEY")
+	nextPublic, nextPrivate, err := crypto.GenerateRSAKeyPair()
 	require.NoError(t, err)
+	next, err := keyStore.SealAdditionalKey("app-1", "next", nextPublic, nextPrivate)
+	require.NoError(t, err)
+	next.CreatedAt = time.Now().UnixMilli()
 	app := config.AppConfig{
 		Id:                    "app-1",
 		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: sealedPublic, SealedPrivateKey: sealedPrivate},
@@ -194,7 +200,13 @@ func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
 
 	recorder := download("/signing-keys/next/certificate")
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	require.Equal(t, "NEXT CERTIFICATE", recorder.Body.String())
+	block, _ := pem.Decode(recorder.Body.Bytes())
+	require.NotNil(t, block)
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	require.NoError(t, err)
+	nextKey, err := crypto.ParseRSAPublicKeyPEM(nextPublic)
+	require.NoError(t, err)
+	require.True(t, nextKey.Equal(certificate.PublicKey))
 	require.Equal(t, http.StatusNotFound, download("/signing-keys/unknown/certificate").Code)
 
 	main := download("/certificate")

@@ -222,15 +222,17 @@ func (s *AppService) GetAppByID(ctx context.Context, appId string) (config.AppCo
 // PresentApp is the dashboard view of an app: secrets stripped, key paths
 // masked, display name resolved.
 func (s *AppService) PresentApp(ctx context.Context, app config.AppConfig) config.AppConfig {
-	// The secret manager modes keep theirs: they only hold secret names.
-	if app.Keys.Mode == config.KeysModeDatabase {
-		app.AdditionalSigningKeys = nil
-	}
 	app.AccessToken = ""
 	app.Keys.SealedPrivateKey = ""
 	app.Keys.SealedPublicKey = ""
 	app.Keys.PrivateB64 = ""
 	app.Keys.PublicB64 = ""
+	// In database mode an additional key is its sealed key pair, so none goes
+	// out. In the secret manager modes it is only the names of two secrets,
+	// which the dashboard shows.
+	if app.Keys.Mode == config.KeysModeDatabase {
+		app.AdditionalSigningKeys = nil
+	}
 	if app.Keys.Mode == config.KeysModeLocal {
 		app.Keys.PrivatePath = helpers.MaskKeyPath(app.Keys.PrivatePath)
 		app.Keys.PublicPath = helpers.MaskKeyPath(app.Keys.PublicPath)
@@ -336,31 +338,46 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 	return certificate, nil
 }
 
+// certificateOf builds the certificate from the key pair on each call. Its
+// dates come from the creation of the app for the main key, and of the key for
+// an additional one, so each call gives the same certificate.
 func certificateOf(app config.AppConfig, keyID string) (string, error) {
-	isMain := keyID == config.MainSigningKeyID
-	if app.Keys.Mode == config.KeysModeDatabase {
-		if !isMain {
-			return keyStore.AdditionalKeyCertificate(app, keyID)
-		}
-		return signingCertificate(keyStore.MainPublicKey(app), keyStore.MainPrivateKey(app), app.Name, time.UnixMilli(int64(app.CreatedAt)))
+	createdAt := int64(app.CreatedAt)
+	if keyID != config.MainSigningKeyID {
+		createdAt = app.AdditionalSigningKeys[keyID].CreatedAt
 	}
-	// Not MainPublicKey: an unreadable aws-secrets-manager key exits there.
-	read, createdAt := keyStore.ReadSecret, int64(app.CreatedAt)
-	if !isMain {
-		// A certificate goes into a build: memory may hold a value from
-		// before the secrets of this key were corrected.
-		read, createdAt = keyStore.ReadFreshSecret, app.AdditionalSigningKeys[keyID].CreatedAt
-	}
-	publicSecret, privateSecret := keyStore.SecretNames(app, keyID)
-	public, err := read(app.Keys.Mode, publicSecret)
-	if err != nil {
-		return "", err
-	}
-	private, err := read(app.Keys.Mode, privateSecret)
+	public, private, err := keyPairOf(app, keyID)
 	if err != nil {
 		return "", err
 	}
 	return signingCertificate(public, private, app.Name, time.UnixMilli(createdAt))
+}
+
+func keyPairOf(app config.AppConfig, keyID string) (public, private string, err error) {
+	isMain := keyID == config.MainSigningKeyID
+	if app.Keys.Mode == config.KeysModeDatabase {
+		if isMain {
+			return keyStore.MainPublicKey(app), keyStore.MainPrivateKey(app), nil
+		}
+		if public, err = keyStore.AdditionalPublicKey(app, keyID); err != nil {
+			return "", "", err
+		}
+		private, err = keyStore.PrivateSigningKey(app, keyID)
+		return public, private, err
+	}
+	// Not MainPublicKey: an unreadable aws-secrets-manager key exits there.
+	read := keyStore.ReadSecret
+	if !isMain {
+		// A certificate goes into a build: memory may hold a value from
+		// before the secrets of this key were corrected.
+		read = keyStore.ReadFreshSecret
+	}
+	publicSecret, privateSecret := keyStore.SecretNames(app, keyID)
+	if public, err = read(app.Keys.Mode, publicSecret); err != nil {
+		return "", "", err
+	}
+	private, err = read(app.Keys.Mode, privateSecret)
+	return public, private, err
 }
 
 func signingCertificate(publicKey, privateKey, name string, createdAt time.Time) (string, error) {

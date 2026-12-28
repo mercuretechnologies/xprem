@@ -81,12 +81,12 @@ const MainSigningKeyID = "main"
 // MaxSigningKeys counts the main key.
 const MaxSigningKeys = 20
 
-// An additional signing key. mode=database seals its immutable certificate and
-// private key under the deployment master key. The secret manager modes only
-// name the two secrets that hold the pair. The main key uses KeysConfig.
+// An additional signing key. mode=database seals the pair under the deployment
+// master key. The secret manager modes only name the two secrets that hold it.
+// The main key uses KeysConfig.
 type SigningKey struct {
-	SealedCertificate string `json:"sealedCertificate,omitempty"`
-	SealedPrivateKey  string `json:"sealedPrivateKey,omitempty"`
+	SealedPublicKey  string `json:"sealedPublicKey,omitempty"`
+	SealedPrivateKey string `json:"sealedPrivateKey,omitempty"`
 
 	PublicSecret  string `json:"publicSecret,omitempty"`
 	PrivateSecret string `json:"privateSecret,omitempty"`

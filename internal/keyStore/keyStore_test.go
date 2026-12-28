@@ -14,7 +14,7 @@ import (
 
 func TestAdditionalKeysRemainBoundToAppAndKeyID(t *testing.T) {
 	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	key, err := SealAdditionalKey("app-a", "new", "certificate", "private")
+	key, err := SealAdditionalKey("app-a", "new", "public", "private")
 	require.NoError(t, err)
 	app := config.AppConfig{Id: "app-a", Keys: config.KeysConfig{Mode: config.KeysModeDatabase}, AdditionalSigningKeys: config.SigningKeys{"new": key}}
 	private, err := PrivateSigningKey(app, "new")
@@ -24,7 +24,7 @@ func TestAdditionalKeysRemainBoundToAppAndKeyID(t *testing.T) {
 	_, err = PrivateSigningKey(app, "other")
 	require.Error(t, err)
 	app.Id = "app-b"
-	_, err = AdditionalKeyCertificate(app, "new")
+	_, err = AdditionalPublicKey(app, "new")
 	require.Error(t, err)
 }
 

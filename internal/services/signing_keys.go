@@ -38,15 +38,12 @@ func (s *AppService) generateSigningKey(ctx context.Context, app config.AppConfi
 	if err != nil {
 		return "", err
 	}
-	cert, err := signingCertificate(public, private, app.Name, time.Now())
+	key, err := keyStore.SealAdditionalKey(app.Id, id, public, private)
 	if err != nil {
 		return "", err
 	}
-	pair, err := keyStore.SealAdditionalKey(app.Id, id, cert, private)
-	if err != nil {
-		return "", err
-	}
-	if err := s.appRepo.AddSigningKey(ctx, app.Id, id, pair); err != nil {
+	key.CreatedAt = time.Now().UnixMilli()
+	if err := s.appRepo.AddSigningKey(ctx, app.Id, id, key); err != nil {
 		return "", err
 	}
 	s.signingKeyChanged(ctx, app, id, auditlog.ActionSigningKeyGenerated)

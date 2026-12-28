@@ -131,6 +131,7 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	require.NoError(t, err)
 	next := certificate(nextID)
 	require.True(t, next.NotAfter.After(time.Now().AddDate(9, 0, 0)))
+	require.Equal(t, next.Raw, certificate(nextID).Raw, "a key has one certificate")
 	require.NotEqual(t, main.RawSubjectPublicKeyInfo, next.RawSubjectPublicKeyInfo)
 	nextHeader := `sig, keyid="` + nextID + `"`
 	require.Equal(t, directive, verify(nextHeader, nextID, next))

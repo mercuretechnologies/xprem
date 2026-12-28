@@ -31,10 +31,10 @@ func PrivateSigningKey(app config.AppConfig, keyID string) (string, error) {
 	return ReadSecret(app.Keys.Mode, privateSecret)
 }
 
-// SealAdditionalKey seals what mode=database stores of an additional key.
-func SealAdditionalKey(appID, keyID, certificate, privateKey string) (config.SigningKey, error) {
+// SealAdditionalKey seals the pair mode=database stores for an additional key.
+func SealAdditionalKey(appID, keyID, publicKey, privateKey string) (config.SigningKey, error) {
 	master := []byte(ReadDBKeysMasterKey())
-	cert, err := crypto.SealAESGCM([]byte(certificate), master, additionalKeyAAD(appID, keyID, true))
+	public, err := crypto.SealAESGCM([]byte(publicKey), master, additionalKeyAAD(appID, keyID, true))
 	if err != nil {
 		return config.SigningKey{}, err
 	}
@@ -42,12 +42,12 @@ func SealAdditionalKey(appID, keyID, certificate, privateKey string) (config.Sig
 	if err != nil {
 		return config.SigningKey{}, err
 	}
-	return config.SigningKey{SealedCertificate: cert, SealedPrivateKey: private}, nil
+	return config.SigningKey{SealedPublicKey: public, SealedPrivateKey: private}, nil
 }
 
-// AdditionalKeyCertificate opens the certificate sealed by SealAdditionalKey.
-func AdditionalKeyCertificate(app config.AppConfig, keyID string) (string, error) {
-	return unseal(app.AdditionalSigningKeys[keyID].SealedCertificate, additionalKeyAAD(app.Id, keyID, true))
+// AdditionalPublicKey opens the public key sealed by SealAdditionalKey.
+func AdditionalPublicKey(app config.AppConfig, keyID string) (string, error) {
+	return unseal(app.AdditionalSigningKeys[keyID].SealedPublicKey, additionalKeyAAD(app.Id, keyID, true))
 }
 
 func unseal(sealed string, aad []byte) (string, error) {
