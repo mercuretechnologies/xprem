@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"xprem/config"
 	"xprem/internal/services"
@@ -137,13 +138,19 @@ func requestedBranch(r *http.Request) string {
 	return branchName
 }
 
-// A value that is not a dictionary with a string keyid ("true", "1") still
-// asks for a signature: it gets the original key.
+const maxExpectSignatureLen = 1024
+
+// A value that is not a dictionary with a string keyid ("true", "1"), or is too
+// long to be parsed, still asks for a signature: it gets the original key.
 func requestedSigningKey(header []string) string {
 	if len(header) == 0 || (len(header) == 1 && header[0] == "") {
 		return ""
 	}
-	dict, err := httpsfv.UnmarshalDictionary(header)
+	value := strings.Join(header, ", ")
+	if len(value) > maxExpectSignatureLen {
+		return config.MainSigningKeyID
+	}
+	dict, err := httpsfv.UnmarshalDictionary([]string{value})
 	if err != nil {
 		return config.MainSigningKeyID
 	}

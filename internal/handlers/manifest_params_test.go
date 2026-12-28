@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"xprem/internal/services"
@@ -112,6 +113,9 @@ func TestManifestSigningKeyNegotiation(t *testing.T) {
 		{[]string{`sig, keyid=""`}, "main"},
 		{[]string{`sig, keyid`}, "main"},
 		{[]string{`sig, keyid=next`}, "main"},
+		// Too long, on one line or over several.
+		{[]string{`keyid="next", x="` + strings.Repeat("x", maxExpectSignatureLen) + `"`}, "main"},
+		{append([]string{`keyid="next"`}, slices.Repeat([]string{"x"}, maxExpectSignatureLen)...), "main"},
 	} {
 		r := validManifestRequest("/manifest")
 		for _, line := range tc.header {
