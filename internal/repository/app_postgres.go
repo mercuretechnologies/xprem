@@ -129,7 +129,7 @@ func (s *PostgresAppRepository) AddSigningKey(ctx context.Context, appID, keyID 
 		return err
 	}
 	n, err := s.engine.Queries.AddAppSigningKey(ctx, pgdb.AddAppSigningKeyParams{
-		AppID: ToPgUUID(appID), KeyID: keyID, KeyPair: data,
+		AppID: ToPgUUID(appID), KeyID: keyID, KeyPair: data, MaxKeys: config.MaxSigningKeys,
 	})
 	if err == nil && n == 0 {
 		return ErrSigningKeysChanged

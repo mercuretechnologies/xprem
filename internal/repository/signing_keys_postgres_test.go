@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 	"xprem/config"
@@ -174,6 +175,29 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	require.ErrorIs(t, err, keyStore.ErrUnknownSigningKey)
 	require.Equal(t, manifest, verify(nextHeader, nextID, next))
 	require.ErrorIs(t, service.RetireSigningKey(ctx, app, nextID), repository.ErrSigningKeysChanged)
+}
+
+func TestConcurrentSigningKeyAddsStopAtTheMaximum(t *testing.T) {
+	_, pool := setupBranchStore(t)
+	apps := repository.NewPostgresAppRepository(&database.Engine{DB: pool, Queries: pgdb.New(pool)})
+	ctx := t.Context()
+	mode, key := "database", "key"
+	id, err := apps.InsertApp(ctx, repository.InsertAppParameters{
+		ID: uuid.NewString(), Name: "maximum", KeysMode: &mode, SealedPrivateKey: &key, SealedPublicKey: &key,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, apps.DeleteAppByID(context.Background(), id)) })
+
+	var adds sync.WaitGroup
+	for range 2 * config.MaxSigningKeys {
+		adds.Go(func() { _ = apps.AddSigningKey(ctx, id, uuid.NewString(), config.SigningKey{}) })
+	}
+	adds.Wait()
+	app, err := apps.GetAppByID(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, services.SigningKeyIDs(app), config.MaxSigningKeys)
+	_, err = services.NewAppService(apps).AddSigningKey(ctx, app, "", "")
+	require.ErrorContains(t, err, "at most 20 signing keys")
 }
 
 func TestConcurrentSigningKeyRetirementsKeepAWorkingKey(t *testing.T) {

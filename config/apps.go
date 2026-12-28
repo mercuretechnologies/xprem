@@ -78,6 +78,9 @@ type KeysConfig struct {
 
 const MainSigningKeyID = "main"
 
+// MaxSigningKeys counts the main key.
+const MaxSigningKeys = 20
+
 // A rotated key. mode=database seals its immutable certificate and private key
 // under the deployment master key. The secret manager modes only name the two
 // secrets that hold the pair. The existing main key uses KeysConfig.

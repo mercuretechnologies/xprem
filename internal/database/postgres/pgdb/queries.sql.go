@@ -20,6 +20,8 @@ SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[$1::text]
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $3 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
   AND $1 <> 'main' AND NOT (additional_signing_keys ? $1)
+  AND (SELECT count(*) FROM jsonb_object_keys(additional_signing_keys))
+      + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> '')::int < $4::int
   -- Two requests adding the same secrets at once must not both succeed.
   AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
                   WHERE known.value->>'privateSecret' = $2::jsonb->>'privateSecret')
@@ -29,10 +31,16 @@ type AddAppSigningKeyParams struct {
 	KeyID   string      `json:"key_id"`
 	KeyPair []byte      `json:"key_pair"`
 	AppID   pgtype.UUID `json:"app_id"`
+	MaxKeys int32       `json:"max_keys"`
 }
 
 func (q *Queries) AddAppSigningKey(ctx context.Context, arg AddAppSigningKeyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, addAppSigningKey, arg.KeyID, arg.KeyPair, arg.AppID)
+	result, err := q.db.Exec(ctx, addAppSigningKey,
+		arg.KeyID,
+		arg.KeyPair,
+		arg.AppID,
+		arg.MaxKeys,
+	)
 	if err != nil {
 		return 0, err
 	}

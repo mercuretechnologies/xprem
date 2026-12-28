@@ -64,7 +64,7 @@ Most providers are already supported. If yours is missing, feel free to open an 
 
 ### Rotate a signing certificate
 
-With the database control plane, apps whose keys are in the database, AWS Secrets Manager or Google Secret Manager can hold several signing keys. Apps using local key files or environment variables sign with one key.
+With the database control plane, apps whose keys are in the database, AWS Secrets Manager or Google Secret Manager can hold up to 20 signing keys. Apps using local key files or environment variables sign with one key.
 
 1. Open **App info → Signing keys**.
    - **Database**: select **Generate signing key**.

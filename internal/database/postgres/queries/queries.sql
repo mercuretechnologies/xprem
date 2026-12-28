@@ -22,6 +22,8 @@ SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[@key_id::
     updated_at = CURRENT_TIMESTAMP
 WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
   AND @key_id <> 'main' AND NOT (additional_signing_keys ? @key_id)
+  AND (SELECT count(*) FROM jsonb_object_keys(additional_signing_keys))
+      + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> '')::int < @max_keys::int
   -- Two requests adding the same secrets at once must not both succeed.
   AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
                   WHERE known.value->>'privateSecret' = @key_pair::jsonb->>'privateSecret');

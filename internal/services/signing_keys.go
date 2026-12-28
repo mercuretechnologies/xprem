@@ -54,6 +54,9 @@ func (s *AppService) generateSigningKey(ctx context.Context, app config.AppConfi
 }
 
 func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, publicSecret, privateSecret string) (string, error) {
+	if len(SigningKeyIDs(app)) >= config.MaxSigningKeys {
+		return "", validation.Errorf("signingKeys", "an app can have at most %d signing keys: retire one first", config.MaxSigningKeys)
+	}
 	switch app.Keys.Mode {
 	case config.KeysModeDatabase:
 		if publicSecret != "" || privateSecret != "" {
