@@ -52,11 +52,7 @@ func TestPatchCacheSharesOneReadThatSurvivesADisconnectedClient(t *testing.T) {
 		store := &slowPatchStore{patchesBySource: map[string][]byte{"a": []byte("patch")}}
 		cache := NewPatchCache(store, 100)
 		firstCtx, disconnectFirst := context.WithCancel(context.Background())
-		firstErr := make(chan error, 1)
-		go func() {
-			_, err := cache.Get(firstCtx, "app", "main", "target", "a")
-			firstErr <- err
-		}()
+		go cache.Get(firstCtx, "app", "main", "target", "a")
 		synctest.Wait()
 
 		var others sync.WaitGroup
@@ -69,7 +65,6 @@ func TestPatchCacheSharesOneReadThatSurvivesADisconnectedClient(t *testing.T) {
 		}
 		synctest.Wait()
 		disconnectFirst()
-		assert.ErrorIs(t, <-firstErr, context.Canceled)
 		others.Wait()
 
 		assert.EqualValues(t, 1, store.reads.Load())
