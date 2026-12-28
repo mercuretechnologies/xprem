@@ -71,6 +71,7 @@ func patchHarness(t *testing.T) (*rolloutTestHarness, *ExpoProtocolService, *rec
 	t.Setenv("DB_URL", "postgres://bsdiff-protocol-tests")
 	t.Setenv("BUNDLE_DIFFING", "true")
 	t.Setenv("BUNDLE_DIFFING_CDN_REDIRECT", "")
+	t.Setenv("BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB", "")
 	t.Setenv("STORAGE_MODE", "")
 	t.Setenv("S3_BUCKET_NAME", "")
 	t.Setenv("CDN_BASE_URL", "")
