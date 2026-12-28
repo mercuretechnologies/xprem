@@ -110,12 +110,6 @@ func (h *AppHandler) GetAppHandler(w http.ResponseWriter, r *http.Request) {
 		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
 		return
 	}
-	// Not cached: this view lists the secrets of each signing key, and a key
-	// added or retired on one replica cannot evict the caches of the others.
-	if app.Keys.Mode == config.KeysModeAWSSM || app.Keys.Mode == config.KeysModeGCPSM {
-		handlers.RenderJSON(w, http.StatusOK, h.appService.PresentApp(r.Context(), *app))
-		return
-	}
 	cache := cache2.GetCache()
 	cacheKey := dashboard.ComputeGetAppCacheKey(app.Id)
 	if cacheValue := cache.Get(cacheKey); cacheValue != "" {
@@ -339,6 +333,7 @@ func (h *AppHandler) AddSigningKeyHandler(w http.ResponseWriter, r *http.Request
 		renderSigningKeyError(w, err)
 		return
 	}
+	cache2.GetCache().Delete(dashboard.ComputeGetAppCacheKey(app.Id))
 	handlers.RenderJSON(w, http.StatusCreated, map[string]string{"keyId": keyID})
 }
 
@@ -352,5 +347,6 @@ func (h *AppHandler) RetireSigningKeyHandler(w http.ResponseWriter, r *http.Requ
 		renderSigningKeyError(w, err)
 		return
 	}
+	cache2.GetCache().Delete(dashboard.ComputeGetAppCacheKey(app.Id))
 	w.WriteHeader(http.StatusNoContent)
 }
