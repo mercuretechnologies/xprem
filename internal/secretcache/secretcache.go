@@ -110,6 +110,20 @@ func (c *Cache) Reread(name string) (string, error) {
 	return value, err
 }
 
+// GetWithoutRecordingFailure is Get for a caller whose failed read must not be
+// answered to the others.
+func (c *Cache) GetWithoutRecordingFailure(name string) (string, error) {
+	if known, ok := c.entries.Load(name); ok {
+		return known.(*entry).value, nil
+	}
+	defer c.lockReads(name)()
+	// The read awaited may have made the secret known.
+	if known, ok := c.entries.Load(name); ok {
+		return known.(*entry).value, nil
+	}
+	return c.settle(name)
+}
+
 // Clear forgets every secret, so that the next Get of each reads it again. A
 // read already under way is not cancelled, and still stores its value.
 func (c *Cache) Clear() {

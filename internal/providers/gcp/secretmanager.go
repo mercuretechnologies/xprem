@@ -59,6 +59,10 @@ func FetchSecret(versionName string) string {
 	return value
 }
 
+func ReadSecretWithoutRecordingFailure(versionName string) (string, error) {
+	return secretCache.GetWithoutRecordingFailure(versionName)
+}
+
 // FetchFreshSecret reads one secret version from Secret Manager whatever the
 // memo holds, for a caller that must not act on an old value.
 func FetchFreshSecret(versionName string) (string, error) {

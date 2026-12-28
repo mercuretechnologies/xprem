@@ -114,7 +114,7 @@ func checkSecretSigningKey(app config.AppConfig, key config.SigningKey) error {
 	for _, existingKeyID := range SigningKeyIDs(app) {
 		// Compared by the private key, the one that signs. A key whose private
 		// key cannot be read signs nothing, and is not compared.
-		existingPrivateKeyPEM, err := keyStore.ReadPrivateKey(app, existingKeyID, keyStore.ReadSecret)
+		existingPrivateKeyPEM, err := keyStore.ReadPrivateKey(app, existingKeyID, keyStore.ReadSecretWithoutRecordingFailure)
 		if err != nil {
 			continue
 		}

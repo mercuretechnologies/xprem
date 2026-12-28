@@ -94,6 +94,10 @@ func ReadSecret(secretName string) (string, error) {
 	return secretCache.Get(secretName)
 }
 
+func ReadSecretWithoutRecordingFailure(secretName string) (string, error) {
+	return secretCache.GetWithoutRecordingFailure(secretName)
+}
+
 // FetchFreshSecret leaves the memo alone: a refused read would forget a value
 // in use, and the next FetchSecret would exit.
 func FetchFreshSecret(secretName string) (string, error) {

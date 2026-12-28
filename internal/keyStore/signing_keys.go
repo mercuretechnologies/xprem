@@ -118,6 +118,20 @@ func ReadSecret(mode config.KeysMode, name string) (string, error) {
 	return readableSecret(name, value, err)
 }
 
+// ReadSecretWithoutRecordingFailure is ReadSecret for a check that signs
+// nothing: were its failure recorded, the next aws.FetchSecret would exit on it.
+func ReadSecretWithoutRecordingFailure(mode config.KeysMode, name string) (string, error) {
+	var value string
+	var err error
+	switch mode {
+	case config.KeysModeAWSSM:
+		value, err = aws.ReadSecretWithoutRecordingFailure(name)
+	case config.KeysModeGCPSM:
+		value, err = gcp.ReadSecretWithoutRecordingFailure(name)
+	}
+	return readableSecret(name, value, err)
+}
+
 // ReadFreshSecret is ReadSecret with a read from the manager, whatever memory
 // holds.
 func ReadFreshSecret(mode config.KeysMode, name string) (string, error) {
