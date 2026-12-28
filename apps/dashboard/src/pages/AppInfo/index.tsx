@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiProblemError } from '@/lib/api';
 import { useSelectedApp } from '@/lib/SelectedAppContext';
 import { useToast } from '@/hooks/use-toast';
-import { ShieldAlert, Download, Edit2, Check, X, Trash2, Copy, GitBranch } from 'lucide-react';
+import { ShieldAlert, Edit2, Check, X, Trash2, Copy, GitBranch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/PageHeader';
@@ -76,7 +76,8 @@ export const AppInfo = () => {
   const appData = appDetailsQuery.data;
   // The modes the certificate endpoint serves.
   const isDownloadAvailable =
-    appData?.keys?.mode === 'database' || appData?.keys?.mode === 'gcp-secret-manager';
+    CONTROL_PLANE_ENABLED &&
+    ['database', 'aws-secrets-manager', 'gcp-secret-manager'].includes(appData?.keys?.mode ?? '');
 
   useEffect(() => {
     if (appData?.name) {
@@ -187,36 +188,6 @@ export const AppInfo = () => {
     }
   };
 
-  const handleDownloadCertificate = async () => {
-    try {
-      const certificateText = await api.downloadAppCertificate(selectedAppId);
-      const blob = new Blob([certificateText], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `app-${selectedAppId}-certificate.txt`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      toast({ title: 'Certificate downloaded', description: 'Check your downloads folder.' });
-    } catch (error) {
-      let errorTitle = 'Download failed';
-      let errorMessage = 'Could not download the certificate.';
-      if (error instanceof ApiProblemError) {
-        errorTitle = error.title;
-        errorMessage = error.detail;
-      } else if (error instanceof Error) {
-        errorMessage = error.message;
-      }
-      toast({
-        title: errorTitle,
-        description: errorMessage,
-        variant: 'destructive',
-      });
-    }
-  };
-
   return (
     <div className="w-full">
       <PageHeader
@@ -275,15 +246,6 @@ export const AppInfo = () => {
             <CopyAppIdButton value={selectedAppId} />
           </span>
         }
-        actions={
-          // Key material: the server only serves it with certificate:read.
-          isDownloadAvailable && canReadCertificate ? (
-            <Button variant="outline" size="sm" onClick={handleDownloadCertificate}>
-              <Download className="h-4 w-4" />
-              Download certificate
-            </Button>
-          ) : undefined
-        }
       />
 
       <div className="max-w-2xl space-y-6">
@@ -341,7 +303,11 @@ export const AppInfo = () => {
           </div>
         )}
 
-        <KeystoreCard isLoading={appDetailsQuery.isLoading} appData={appData} />
+        <KeystoreCard
+          isLoading={appDetailsQuery.isLoading}
+          appData={appData}
+          showCertificates={isDownloadAvailable}
+        />
 
         {CONTROL_PLANE_ENABLED && canDeleteApp && (
           <div className="overflow-hidden rounded-xl border border-destructive/30">

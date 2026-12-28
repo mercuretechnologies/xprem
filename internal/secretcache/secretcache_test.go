@@ -59,13 +59,40 @@ func TestGetReadsOnceWithinTheTTL(t *testing.T) {
 	assert.EqualValues(t, 1, reads.Load())
 }
 
-func TestGetDoesNotKeepAFailedFirstRead(t *testing.T) {
-	cache, _ := newTestCache(time.Hour, failure(errOutage), answer("key"))
+func TestGetReadsAgainOnlyAfterThePauseThatFollowsAFailedFirstRead(t *testing.T) {
+	cache, reads := newTestCache(time.Hour, failure(errDenied), answer("key"))
+	cache.retryPause = 100 * time.Millisecond
 
-	value, err := cache.Get(testSecret)
-	assert.Empty(t, value)
-	assert.ErrorIs(t, err, errOutage)
+	for range 5 {
+		value, err := cache.Get(testSecret)
+		assert.Empty(t, value)
+		assert.ErrorIs(t, err, errDenied)
+	}
+	assert.EqualValues(t, 1, reads.Load())
 
+	assertEventuallyServes(t, cache, "key")
+}
+
+func TestGetReadsAgainAtOnceAfterAReadAsLongAsThePause(t *testing.T) {
+	cache, _ := newTestCache(time.Hour, func() (string, error) {
+		time.Sleep(20 * time.Millisecond)
+		return "", errOutage
+	}, answer("key"))
+	cache.retryPause = 20 * time.Millisecond
+
+	_, err := cache.Get(testSecret)
+	require.ErrorIs(t, err, errOutage)
+	assertServes(t, cache, "key")
+}
+
+func TestFreshReadsDuringThePauseAndEndsIt(t *testing.T) {
+	cache, _ := newTestCache(time.Hour, failure(errDenied), answer("key"))
+	_, err := cache.Get(testSecret)
+	require.ErrorIs(t, err, errDenied)
+
+	value, err := cache.Fresh(testSecret)
+	require.NoError(t, err)
+	assert.Equal(t, "key", value)
 	assertServes(t, cache, "key")
 }
 

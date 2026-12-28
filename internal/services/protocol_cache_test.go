@@ -2,12 +2,19 @@ package services
 
 import (
 	"context"
+	"encoding/base64"
+	"maps"
 	"strings"
 	"testing"
+	"time"
 	"xprem/config"
 	cache2 "xprem/internal/cache"
+	"xprem/internal/crypto"
+	"xprem/internal/keyStore"
 	"xprem/internal/types"
 	"xprem/internal/version"
+
+	"github.com/google/uuid"
 )
 
 // Serialized-payload cache keys must embed the release version: entries
@@ -17,7 +24,7 @@ import (
 func TestPayloadCacheKeysEmbedReleaseVersion(t *testing.T) {
 	update := types.Update{AppId: "app", Branch: "branch", RuntimeVersion: "rt", UpdateId: "1"}
 	keys := map[string]string{
-		"appConfig":      appConfigCacheKey("app"),
+		"appConfig":      appConfigCacheKey("app", "generation"),
 		"updateType":     updateTypeCacheKey(update),
 		"channelMapping": channelMappingCacheKey("app", "channel"),
 		"signature":      signatureCacheKey("app", "fingerprint", "hash"),
@@ -26,6 +33,80 @@ func TestPayloadCacheKeysEmbedReleaseVersion(t *testing.T) {
 		if !strings.Contains(key, version.Version) {
 			t.Errorf("%s cache key %q does not embed version.Version", name, key)
 		}
+	}
+}
+
+// racingAppRepo lets a signing-key write commit between a read of the row and
+// the moment its caller stores what it read.
+type racingAppRepo struct {
+	fakeAppRepo
+	app       config.AppConfig
+	reads     int
+	afterRead func()
+}
+
+func (r *racingAppRepo) GetAppByID(_ context.Context, _ string) (config.AppConfig, error) {
+	r.reads++
+	app := r.app
+	if afterRead := r.afterRead; afterRead != nil {
+		r.afterRead = nil
+		afterRead()
+	}
+	return app, nil
+}
+
+func (r *racingAppRepo) RetireSigningKey(_ context.Context, _, keyID, _ string) error {
+	keys := maps.Clone(r.app.AdditionalSigningKeys)
+	delete(keys, keyID)
+	r.app.AdditionalSigningKeys = keys
+	return nil
+}
+
+// A refill that read the app before a retire committed stores it after the
+// invalidation: nothing may read that entry.
+func TestAppConfigRefillRacingARetireIsNeverServed(t *testing.T) {
+	t.Setenv("DB_URL", "postgres://stub")
+	ctx := context.Background()
+	appId := uuid.NewString()
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	public, private, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := keyStore.SealKeyPair(appId, config.MainSigningKeyID, public, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &racingAppRepo{app: config.AppConfig{
+		Id:                    appId,
+		Keys:                  sealed,
+		CreatedAt:             time.Duration(time.Now().UnixMilli()),
+		AdditionalSigningKeys: config.SigningKeys{"next": {Keys: config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: "sealed", SealedPrivateKey: "sealed"}}},
+	}}
+	appService := NewAppService(repo)
+	protocolService := NewExpoProtocolService(repo, nil, nil, nil, nil, nil, nil)
+	repo.afterRead = func() {
+		if err := appService.RetireSigningKey(ctx, repo.app, "next"); err != nil {
+			t.Fatalf("retire: %v", err)
+		}
+	}
+
+	racing, err := protocolService.cachedAppConfig(ctx, appId)
+	if err != nil || !racing.HasSigningKey("next") {
+		t.Fatalf("the racing read must see the row as it was before the retire: app=%+v err=%v", racing, err)
+	}
+
+	for range 2 {
+		app, err := protocolService.cachedAppConfig(ctx, appId)
+		if err != nil {
+			t.Fatalf("read after the retire: %v", err)
+		}
+		if app.HasSigningKey("next") {
+			t.Fatal("a read after the retire was served the config cached by the racing refill")
+		}
+	}
+	if repo.reads != 2 {
+		t.Fatalf("the config read after the retire must be cached, got %d repository reads", repo.reads)
 	}
 }
 

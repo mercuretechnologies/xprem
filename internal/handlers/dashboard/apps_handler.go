@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"xprem/config"
 	cache2 "xprem/internal/cache"
 	"xprem/internal/crypto"
 	"xprem/internal/dashboard"
 	"xprem/internal/handlers"
+	"xprem/internal/keyStore"
 	"xprem/internal/repository"
 	"xprem/internal/services"
 	"xprem/internal/validation"
+
+	"github.com/gorilla/mux"
 )
 
 // AppVisibilityFilter narrows the dashboard app list to what the requesting
@@ -254,14 +259,15 @@ func (h *AppHandler) DownloadAppCertificateHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app)
+	// /certificate has no KEY_ID: it serves the main certificate.
+	pemCertificateString, err := h.appService.CertificateFor(r.Context(), *app, mux.Vars(r)["KEY_ID"])
 	if err != nil {
 		// A "latest" secret version can move after the app was created.
 		if errors.Is(err, crypto.ErrKeyPairMismatch) {
 			handlers.RenderError(w, http.StatusConflict, "The app's public key does not match its private key, so the certificate could not verify its updates. Check the secrets the app reads its keys from.")
 			return
 		}
-		handlers.RenderError(w, http.StatusInternalServerError, "An internal error occurred while downloading the app certificate.")
+		renderSigningKeyError(w, err)
 		return
 	}
 
@@ -272,4 +278,67 @@ func (h *AppHandler) DownloadAppCertificateHandler(w http.ResponseWriter, r *htt
 
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(pemCertificateString))
+}
+
+func renderSigningKeyError(w http.ResponseWriter, err error) {
+	switch {
+	case validation.IsValidationError(err):
+		handlers.RenderError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, keyStore.ErrUnknownSigningKey):
+		handlers.RenderError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, repository.ErrSigningKeysChanged), errors.Is(err, services.ErrNoOtherWorkingSigningKey):
+		handlers.RenderError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, repository.ErrNotSupportedInStatelessMode):
+		handlers.RenderError(w, http.StatusBadRequest, "Signing keys can only be added or retired with the database control plane.")
+	default:
+		log.Printf("Signing key operation failed: %v", err)
+		handlers.RenderError(w, http.StatusInternalServerError, "Could not access the app signing keys.")
+	}
+}
+
+func (h *AppHandler) ListSigningKeysHandler(w http.ResponseWriter, r *http.Request) {
+	app := services.AppFromContext(r.Context())
+	if app == nil {
+		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
+		return
+	}
+	handlers.RenderJSON(w, http.StatusOK, services.SigningKeyIDs(*app))
+}
+
+func (h *AppHandler) AddSigningKeyHandler(w http.ResponseWriter, r *http.Request) {
+	app := services.AppFromContext(r.Context())
+	if app == nil {
+		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
+		return
+	}
+	var secrets struct {
+		PublicSecret  string `json:"publicSecret"`
+		PrivateSecret string `json:"privateSecret"`
+	}
+	// A database app sends no body: its key is generated.
+	if err := json.NewDecoder(r.Body).Decode(&secrets); err != nil && !errors.Is(err, io.EOF) {
+		handlers.RenderError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	keyID, err := h.appService.AddSigningKey(r.Context(), *app, secrets.PublicSecret, secrets.PrivateSecret)
+	if err != nil {
+		renderSigningKeyError(w, err)
+		return
+	}
+	cache2.GetCache().Delete(dashboard.ComputeGetAppCacheKey(app.Id))
+	handlers.RenderJSON(w, http.StatusCreated, map[string]string{"keyId": keyID})
+}
+
+func (h *AppHandler) RetireSigningKeyHandler(w http.ResponseWriter, r *http.Request) {
+	app := services.AppFromContext(r.Context())
+	if app == nil {
+		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
+		return
+	}
+	if err := h.appService.RetireSigningKey(r.Context(), *app, mux.Vars(r)["KEY_ID"]); err != nil {
+		renderSigningKeyError(w, err)
+		return
+	}
+	cache2.GetCache().Delete(dashboard.ComputeGetAppCacheKey(app.Id))
+	w.WriteHeader(http.StatusNoContent)
 }

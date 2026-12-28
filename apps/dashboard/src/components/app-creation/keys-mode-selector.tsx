@@ -44,7 +44,7 @@ type SecretFieldProps = {
   title?: string;
 };
 
-const SecretField = ({ id, label, onChange, ...input }: SecretFieldProps) => (
+export const SecretField = ({ id, label, onChange, ...input }: SecretFieldProps) => (
   <div className="space-y-1.5">
     <Label htmlFor={id} className="text-xs font-medium text-foreground">
       {label}
@@ -59,7 +59,7 @@ const SecretField = ({ id, label, onChange, ...input }: SecretFieldProps) => (
   </div>
 );
 
-const SecretFields = ({ children }: { children: React.ReactNode }) => (
+export const SecretFields = ({ children }: { children: React.ReactNode }) => (
   <div className="space-y-3 p-3 rounded-lg border border-dashed border-border bg-muted/20 animate-in fade-in-50 duration-200">
     {children}
   </div>

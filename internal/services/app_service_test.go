@@ -79,11 +79,11 @@ func TestCertificateForRejectsAMismatchedKeyPair(t *testing.T) {
 	appService.SetOnAuditEvent(recorder.Record)
 	ctx := adminManagementCtx()
 
-	_, err = appService.CertificateFor(ctx, certificateApp(t, otherPublicKey, privateKey))
+	_, err = appService.CertificateFor(ctx, certificateApp(t, otherPublicKey, privateKey), "")
 	require.ErrorIs(t, err, crypto.ErrKeyPairMismatch)
 	assert.Empty(t, recorder.events, "no certificate was served, so nothing to audit")
 
-	certificate, err := appService.CertificateFor(ctx, certificateApp(t, publicKey, privateKey))
+	certificate, err := appService.CertificateFor(ctx, certificateApp(t, publicKey, privateKey), "")
 	require.NoError(t, err)
 	assert.Contains(t, certificate, "BEGIN CERTIFICATE")
 	require.Len(t, recorder.events, 1)

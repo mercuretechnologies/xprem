@@ -14,6 +14,40 @@ import (
 	"xprem/internal/types"
 )
 
+const addAppSigningKey = `-- name: AddAppSigningKey :execrows
+UPDATE apps
+SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[$1::text], $2::jsonb),
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $3 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+  AND $1 <> 'main' AND NOT (additional_signing_keys ? $1)
+  AND (SELECT count(*) FROM jsonb_object_keys(additional_signing_keys))
+      + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> '')::int < $4::int
+  -- Two requests adding the same secrets at once must not both succeed.
+  AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
+                  WHERE known.value->'keys'->>'privateSecretId' = $2::jsonb->'keys'->>'privateSecretId'
+                     OR known.value->'keys'->>'privateSecretVersionName' = $2::jsonb->'keys'->>'privateSecretVersionName')
+`
+
+type AddAppSigningKeyParams struct {
+	KeyID   string      `json:"key_id"`
+	KeyPair []byte      `json:"key_pair"`
+	AppID   pgtype.UUID `json:"app_id"`
+	MaxKeys int32       `json:"max_keys"`
+}
+
+func (q *Queries) AddAppSigningKey(ctx context.Context, arg AddAppSigningKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addAppSigningKey,
+		arg.KeyID,
+		arg.KeyPair,
+		arg.AppID,
+		arg.MaxKeys,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const adoptionBreakdown = `-- name: AdoptionBreakdown :many
 SELECT current_update_id, COUNT(*) AS device_count
 FROM device_identity
@@ -1050,7 +1084,7 @@ func (q *Queries) GetApiKeysMetadataByAppID(ctx context.Context, appID pgtype.UU
 }
 
 const getAppByID = `-- name: GetAppByID :one
-SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url, gcp_secret_version_name_public, gcp_secret_version_name_private FROM apps
+SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url, gcp_secret_version_name_public, gcp_secret_version_name_private, additional_signing_keys FROM apps
 WHERE id = $1 LIMIT 1
 `
 
@@ -1072,6 +1106,7 @@ func (q *Queries) GetAppByID(ctx context.Context, id pgtype.UUID) (App, error) {
 		&i.GitUrl,
 		&i.GcpSecretVersionNamePublic,
 		&i.GcpSecretVersionNamePrivate,
+		&i.AdditionalSigningKeys,
 	)
 	return i, err
 }
@@ -5991,6 +6026,41 @@ func (q *Queries) ResolveDeviceUpdateFailures(ctx context.Context, arg ResolveDe
 		arg.UpdateUuid,
 		arg.ObservedAt,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retireAppSigningKey = `-- name: RetireAppSigningKey :execrows
+UPDATE apps
+SET sealed_public_key = CASE WHEN $1::text = 'main' THEN NULL ELSE sealed_public_key END,
+    sealed_private_key = CASE WHEN $1 = 'main' THEN NULL ELSE sealed_private_key END,
+    aws_secret_id_public = CASE WHEN $1 = 'main' THEN NULL ELSE aws_secret_id_public END,
+    aws_secret_id_private = CASE WHEN $1 = 'main' THEN NULL ELSE aws_secret_id_private END,
+    gcp_secret_version_name_public = CASE WHEN $1 = 'main' THEN NULL ELSE gcp_secret_version_name_public END,
+    gcp_secret_version_name_private = CASE WHEN $1 = 'main' THEN NULL ELSE gcp_secret_version_name_private END,
+    additional_signing_keys = additional_signing_keys - $1::text,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $2 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+  AND $1 <> $3::text
+  AND CASE WHEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+      THEN additional_signing_keys || '{"main": null}'::jsonb
+      ELSE additional_signing_keys
+      END ?& ARRAY[$1, $3]
+`
+
+type RetireAppSigningKeyParams struct {
+	KeyID      string      `json:"key_id"`
+	AppID      pgtype.UUID `json:"app_id"`
+	OtherKeyID string      `json:"other_key_id"`
+}
+
+// other_key_id is a key known to sign. Checked on the row being updated: two
+// operators retiring different keys at once cannot leave the app without one.
+// concat skips NULLs: the main key exists while its mode's private half is set.
+func (q *Queries) RetireAppSigningKey(ctx context.Context, arg RetireAppSigningKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireAppSigningKey, arg.KeyID, arg.AppID, arg.OtherKeyID)
 	if err != nil {
 		return 0, err
 	}
