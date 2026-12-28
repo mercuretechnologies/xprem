@@ -42,7 +42,7 @@ func (s *AppService) generateSigningKey(ctx context.Context, app config.AppConfi
 	if err != nil {
 		return "", err
 	}
-	pair, err := keyStore.SealSigningKey(app.Id, id, cert, private)
+	pair, err := keyStore.SealAdditionalKey(app.Id, id, cert, private)
 	if err != nil {
 		return "", err
 	}
@@ -115,8 +115,8 @@ func checkSecretSigningKey(app config.AppConfig, key config.SigningKey) error {
 	for _, id := range SigningKeyIDs(app) {
 		// Compared by the half that signs. A key whose private half cannot be
 		// read signs nothing, and is not compared.
-		_, name := keyStore.SecretNames(app, id)
-		known, err := keyStore.ReadSecret(app.Keys.Mode, name, false)
+		_, privateSecret := keyStore.SecretNames(app, id)
+		known, err := keyStore.ReadSecret(app.Keys.Mode, privateSecret)
 		if err != nil {
 			continue
 		}
@@ -142,7 +142,7 @@ func readNewKeySecret(mode config.KeysMode, field, name string) (string, error) 
 	if mode == config.KeysModeAWSSM && !awsSecretID.MatchString(name) {
 		return "", validation.Errorf(field, "must be the name or the ARN of a secret")
 	}
-	value, err := keyStore.ReadSecret(mode, name, true)
+	value, err := keyStore.ReadFreshSecret(mode, name)
 	if err != nil {
 		return "", validation.Errorf(field, "secret %q could not be read: check the name and that the server can access it", name)
 	}
@@ -157,15 +157,15 @@ func canSign(app config.AppConfig, keyID string) bool {
 	if app.Keys.Mode == config.KeysModeDatabase {
 		// PrivateSigningKey exits when the first read of the master key fails.
 		if secretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretID != "" {
-			if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, secretID, false); err != nil {
+			if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, secretID); err != nil {
 				return false
 			}
 		}
 		private, err = keyStore.PrivateSigningKey(app, keyID)
 	} else {
 		// Not from the memo: the secret may be gone since.
-		_, name := keyStore.SecretNames(app, keyID)
-		private, err = keyStore.ReadSecret(app.Keys.Mode, name, true)
+		_, privateSecret := keyStore.SecretNames(app, keyID)
+		private, err = keyStore.ReadFreshSecret(app.Keys.Mode, privateSecret)
 	}
 	if err != nil {
 		return false

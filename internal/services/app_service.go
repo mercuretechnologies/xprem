@@ -337,20 +337,28 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 }
 
 func certificateOf(app config.AppConfig, keyID string) (string, error) {
-	createdAt := int64(app.CreatedAt)
+	isMain := keyID == config.MainSigningKeyID
 	if app.Keys.Mode == config.KeysModeDatabase {
-		if keyID != config.MainSigningKeyID {
-			return keyStore.RotatedCertificate(app, keyID)
+		if !isMain {
+			return keyStore.AdditionalKeyCertificate(app, keyID)
 		}
-		return signingCertificate(keyStore.GetPublicExpoKey(app), keyStore.GetPrivateExpoKey(app), app.Name, time.UnixMilli(createdAt))
+		return signingCertificate(keyStore.MainPublicKey(app), keyStore.MainPrivateKey(app), app.Name, time.UnixMilli(int64(app.CreatedAt)))
 	}
-	// Not GetPublicExpoKey: an unreadable aws-secrets-manager key exits there.
-	public, private, err := keyStore.SecretKeyPair(app, keyID)
+	// Not MainPublicKey: an unreadable aws-secrets-manager key exits there.
+	read, createdAt := keyStore.ReadSecret, int64(app.CreatedAt)
+	if !isMain {
+		// A certificate goes into a build: memory may hold a value from
+		// before the secrets of this key were corrected.
+		read, createdAt = keyStore.ReadFreshSecret, app.AdditionalSigningKeys[keyID].CreatedAt
+	}
+	publicSecret, privateSecret := keyStore.SecretNames(app, keyID)
+	public, err := read(app.Keys.Mode, publicSecret)
 	if err != nil {
 		return "", err
 	}
-	if keyID != config.MainSigningKeyID {
-		createdAt = app.AdditionalSigningKeys[keyID].CreatedAt
+	private, err := read(app.Keys.Mode, privateSecret)
+	if err != nil {
+		return "", err
 	}
 	return signingCertificate(public, private, app.Name, time.UnixMilli(createdAt))
 }

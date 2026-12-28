@@ -2,7 +2,6 @@ package keyStore
 
 import (
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -14,114 +13,16 @@ import (
 	"xprem/internal/providers/gcp"
 )
 
-// GetPublicExpoKey returns the PEM-encoded Expo public signing key for the
-// given app, resolving it from the app's KeysConfig (local file, AWS or Google
-// Secret Manager, inline b64, or the database). Returns "" on any read failure, callers that need
-// to differentiate "not configured" from "read error" should use
-// ReadExpoKey with the "public" selector.
-func GetPublicExpoKey(app config.AppConfig) string {
-	return readExpoKey(app, true)
+// MainPublicKey returns the PEM public half of the app's main signing key,
+// in every keys mode. It returns "" when the key is not configured or cannot
+// be read, except in aws-secrets-manager mode, where aws.FetchSecret exits.
+func MainPublicKey(app config.AppConfig) string {
+	return readMainKey(app, true)
 }
 
-// GetPrivateExpoKey mirrors GetPublicExpoKey for the private half.
-func GetPrivateExpoKey(app config.AppConfig) string {
-	return readExpoKey(app, false)
-}
-
-var ErrUnknownSigningKey = errors.New("unknown or retired signing key")
-
-func PrivateSigningKey(app config.AppConfig, keyID string) (string, error) {
-	if !app.HasSigningKey(keyID) {
-		return "", ErrUnknownSigningKey
-	}
-	if keyID == config.MainSigningKeyID {
-		private := GetPrivateExpoKey(app)
-		if private == "" {
-			return "", errors.New("could not load the app signing key")
-		}
-		return private, nil
-	}
-	if app.Keys.Mode == config.KeysModeDatabase {
-		return openRotatedKey(app, keyID, false)
-	}
-	return ReadSecret(app.Keys.Mode, app.AdditionalSigningKeys[keyID].PrivateSecret, false)
-}
-
-func RotatedCertificate(app config.AppConfig, keyID string) (string, error) {
-	return openRotatedKey(app, keyID, true)
-}
-
-func SecretKeyPair(app config.AppConfig, keyID string) (public, private string, err error) {
-	publicName, privateName := SecretNames(app, keyID)
-	// The memo may predate a rotated key.
-	fresh := keyID != config.MainSigningKeyID
-	if public, err = ReadSecret(app.Keys.Mode, publicName, fresh); err != nil {
-		return "", "", err
-	}
-	private, err = ReadSecret(app.Keys.Mode, privateName, fresh)
-	return public, private, err
-}
-
-func SecretNames(app config.AppConfig, keyID string) (public, private string) {
-	switch {
-	case keyID != config.MainSigningKeyID:
-		key := app.AdditionalSigningKeys[keyID]
-		return key.PublicSecret, key.PrivateSecret
-	case app.Keys.Mode == config.KeysModeAWSSM:
-		return app.Keys.PublicSecretId, app.Keys.PrivateSecretId
-	}
-	return app.Keys.PublicSecretVersionName, app.Keys.PrivateSecretVersionName
-}
-
-// ReadSecret never exits the process, unlike aws.FetchSecret: a rotated key
-// that became unreadable must only fail the requests that ask for it. fresh
-// skips the memo.
-func ReadSecret(mode config.KeysMode, name string, fresh bool) (string, error) {
-	var value string
-	var err error
-	switch {
-	case mode == config.KeysModeAWSSM && fresh:
-		value, err = aws.FetchFreshSecret(name)
-	case mode == config.KeysModeAWSSM:
-		value, err = aws.ReadSecret(name)
-	case mode == config.KeysModeGCPSM && fresh:
-		value, err = gcp.FetchFreshSecret(name)
-	case mode == config.KeysModeGCPSM:
-		value = gcp.FetchSecret(name)
-	}
-	if err != nil || value == "" {
-		return "", fmt.Errorf("secret %q could not be read", name)
-	}
-	return value, nil
-}
-
-func openRotatedKey(app config.AppConfig, keyID string, public bool) (string, error) {
-	key := app.AdditionalSigningKeys[keyID]
-	sealed := key.SealedPrivateKey
-	if public {
-		sealed = key.SealedCertificate
-	}
-	pem, err := crypto.UnsealAESGCM(sealed, []byte(ReadDBKeysMasterKey()), rotatedKeyAAD(app.Id, keyID, public))
-	return string(pem), err
-}
-
-// Rotated keys have distinct AAD even within the same app. Both IDs are
-// server-issued UUIDs. The original key keeps its historical AppKeyAAD.
-func rotatedKeyAAD(appID, keyID string, public bool) []byte {
-	return AppKeyAAD(appID+"|"+keyID, public)
-}
-
-func SealSigningKey(appID, keyID, certificate, privateKey string) (config.SigningKey, error) {
-	master := []byte(ReadDBKeysMasterKey())
-	cert, err := crypto.SealAESGCM([]byte(certificate), master, rotatedKeyAAD(appID, keyID, true))
-	if err != nil {
-		return config.SigningKey{}, err
-	}
-	private, err := crypto.SealAESGCM([]byte(privateKey), master, rotatedKeyAAD(appID, keyID, false))
-	if err != nil {
-		return config.SigningKey{}, err
-	}
-	return config.SigningKey{SealedCertificate: cert, SealedPrivateKey: private}, nil
+// MainPrivateKey is MainPublicKey for the private half.
+func MainPrivateKey(app config.AppConfig) string {
+	return readMainKey(app, false)
 }
 
 // AppKeyAAD binds a mode=database sealed key blob to the app id it belongs to
@@ -164,7 +65,7 @@ func ReadDBKeysMasterKey() string {
 	return ""
 }
 
-func readExpoKey(app config.AppConfig, public bool) string {
+func readMainKey(app config.AppConfig, public bool) string {
 	k := app.Keys
 	switch k.Mode {
 	case config.KeysModeLocal:

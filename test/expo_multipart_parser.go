@@ -88,7 +88,7 @@ func ValidateSignatureHeader(appId string, signature string, content string) boo
 		fmt.Println("Unknown app id:", appId)
 		return false
 	}
-	publicCert := keyStore.GetPublicExpoKey(*app)
+	publicCert := keyStore.MainPublicKey(*app)
 	signatureParts := strings.Split(signature, ",")
 	if len(signatureParts) != 2 {
 		fmt.Println("Invalid signature format")

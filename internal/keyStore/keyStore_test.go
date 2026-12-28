@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRotatedKeysRemainBoundToAppAndKeyID(t *testing.T) {
+func TestAdditionalKeysRemainBoundToAppAndKeyID(t *testing.T) {
 	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	key, err := SealSigningKey("app-a", "new", "certificate", "private")
+	key, err := SealAdditionalKey("app-a", "new", "certificate", "private")
 	require.NoError(t, err)
 	app := config.AppConfig{Id: "app-a", Keys: config.KeysConfig{Mode: config.KeysModeDatabase}, AdditionalSigningKeys: config.SigningKeys{"new": key}}
 	private, err := PrivateSigningKey(app, "new")
@@ -24,7 +24,7 @@ func TestRotatedKeysRemainBoundToAppAndKeyID(t *testing.T) {
 	_, err = PrivateSigningKey(app, "other")
 	require.Error(t, err)
 	app.Id = "app-b"
-	_, err = RotatedCertificate(app, "new")
+	_, err = AdditionalKeyCertificate(app, "new")
 	require.Error(t, err)
 }
 
@@ -52,7 +52,7 @@ func envKeysApp(id, pubB64, privB64 string) config.AppConfig {
 	}
 }
 
-func TestGetPrivateExpoKey_IsolatedPerApp(t *testing.T) {
+func TestMainPrivateKey_IsolatedPerApp(t *testing.T) {
 	// Multi-app correctness property, two apps served by the same instance
 	// must NOT sign with the same private key. A regression that resolved the
 	// wrong app's KeysConfig would silently cross-contaminate signatures
@@ -60,30 +60,30 @@ func TestGetPrivateExpoKey_IsolatedPerApp(t *testing.T) {
 	app1 := envKeysApp("app-1", app1PEMB64, app1PEMB64)
 	app2 := envKeysApp("app-2", app2PEMB64, app2PEMB64)
 
-	priv1 := GetPrivateExpoKey(app1)
-	priv2 := GetPrivateExpoKey(app2)
+	priv1 := MainPrivateKey(app1)
+	priv2 := MainPrivateKey(app2)
 
 	assert.Equal(t, app1PEM, priv1)
 	assert.Equal(t, app2PEM, priv2)
 	assert.NotEqual(t, priv1, priv2, "each app must yield its own key")
 }
 
-func TestGetPublicExpoKey_IsolatedPerApp(t *testing.T) {
+func TestMainPublicKey_IsolatedPerApp(t *testing.T) {
 	app1 := envKeysApp("app-1", app1PEMB64, app1PEMB64)
 	app2 := envKeysApp("app-2", app2PEMB64, app2PEMB64)
 
-	assert.Equal(t, app1PEM, GetPublicExpoKey(app1))
-	assert.Equal(t, app2PEM, GetPublicExpoKey(app2))
+	assert.Equal(t, app1PEM, MainPublicKey(app1))
+	assert.Equal(t, app2PEM, MainPublicKey(app2))
 }
 
-func TestGetExpoKey_UnconfiguredKeysReturnEmpty(t *testing.T) {
+func TestMainKey_UnconfiguredKeysReturnEmpty(t *testing.T) {
 	// An app whose KeysConfig carries no material is treated as "no key
 	// available" rather than a crash, the handler layer already returns 404
 	// for unknown apps before we get here, so returning "" keeps the key path
 	// defensive.
 	app := config.AppConfig{Id: "app-1", AccessToken: "t", Keys: config.KeysConfig{Mode: config.KeysModeEnvironment}}
-	assert.Empty(t, GetPrivateExpoKey(app))
-	assert.Empty(t, GetPublicExpoKey(app))
+	assert.Empty(t, MainPrivateKey(app))
+	assert.Empty(t, MainPublicKey(app))
 }
 
 // dbKeysApp mirrors what GetAppByID hydrates from an apps row: the id is the
@@ -126,8 +126,8 @@ func TestDatabaseKeys_RoundTripForOwnApp(t *testing.T) {
 	sealedPub, sealedPriv := sealFor(t, appId, app1PEM, app2PEM)
 	app := dbKeysApp(appId, sealedPub, sealedPriv)
 
-	assert.Equal(t, app1PEM, GetPublicExpoKey(app))
-	assert.Equal(t, app2PEM, GetPrivateExpoKey(app))
+	assert.Equal(t, app1PEM, MainPublicKey(app))
+	assert.Equal(t, app2PEM, MainPrivateKey(app))
 }
 
 // The reason the aad exists. All apps seal under one master key, so app 2's row
@@ -143,8 +143,8 @@ func TestDatabaseKeys_BlobFromAnotherAppDoesNotOpen(t *testing.T) {
 	// App 2's row, with app 1's blobs pasted into it.
 	swapped := dbKeysApp(app2Id, app1SealedPub, app1SealedPriv)
 
-	assert.Empty(t, GetPrivateExpoKey(swapped), "app 1's sealed private key must not open under app 2's id")
-	assert.Empty(t, GetPublicExpoKey(swapped), "app 1's sealed public key must not open under app 2's id")
+	assert.Empty(t, MainPrivateKey(swapped), "app 1's sealed private key must not open under app 2's id")
+	assert.Empty(t, MainPublicKey(swapped), "app 1's sealed public key must not open under app 2's id")
 }
 
 // Both halves sit under the same master key in adjacent columns, so the public
@@ -156,8 +156,8 @@ func TestDatabaseKeys_HalvesAreNotInterchangeable(t *testing.T) {
 
 	crossed := dbKeysApp(appId, sealedPriv, sealedPub) // columns swapped
 
-	assert.Empty(t, GetPublicExpoKey(crossed), "the private blob must not open as the public half")
-	assert.Empty(t, GetPrivateExpoKey(crossed), "the public blob must not open as the private half")
+	assert.Empty(t, MainPublicKey(crossed), "the private blob must not open as the public half")
+	assert.Empty(t, MainPrivateKey(crossed), "the public blob must not open as the private half")
 }
 
 func TestDatabaseKeys_MissingMasterKeyReturnsEmpty(t *testing.T) {
@@ -167,8 +167,8 @@ func TestDatabaseKeys_MissingMasterKeyReturnsEmpty(t *testing.T) {
 
 	t.Setenv("DB_KEYS_MASTER_KEY_B64", "")
 	app := dbKeysApp(appId, sealedPub, sealedPriv)
-	assert.Empty(t, GetPrivateExpoKey(app))
-	assert.Empty(t, GetPublicExpoKey(app))
+	assert.Empty(t, MainPrivateKey(app))
+	assert.Empty(t, MainPublicKey(app))
 }
 
 // --- CloudFront key resolution ---

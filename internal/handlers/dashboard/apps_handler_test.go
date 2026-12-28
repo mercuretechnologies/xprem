@@ -174,7 +174,7 @@ func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
 	require.NoError(t, err)
 	sealedPrivate, err := crypto.SealAESGCM([]byte(private), master, keyStore.AppKeyAAD("app-1", false))
 	require.NoError(t, err)
-	next, err := keyStore.SealSigningKey("app-1", "next", "NEXT CERTIFICATE", "NEXT PRIVATE KEY")
+	next, err := keyStore.SealAdditionalKey("app-1", "next", "NEXT CERTIFICATE", "NEXT PRIVATE KEY")
 	require.NoError(t, err)
 	app := config.AppConfig{
 		Id:                    "app-1",
