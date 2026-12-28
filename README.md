@@ -46,6 +46,7 @@
 - **Multi-app**: one server can host multiple applications
 - **Observability**: the xprem server can collect events & metrics from expo-observe and store everything in your own ClickHouse instance.
 - **End-to-end code signing**: the server signs every manifest with a private key you own; the matching certificate ships inside the app, and expo-updates refuses any update that does not verify against it: a compromised bucket or CDN cannot push code into your app.
+- **Signing key rotation**: an app can hold several signing keys, so a new build ships with a new certificate while older builds keep receiving updates signed with theirs.
 - **MCP server**: Your xprem server comes with an MCP server that allows agents to operate branches, channels and rollouts and query telemetry over OAuth, with per-user permissions
 - **Deployment**: Docker image, Helm chart, or a single static Go binary; a stateless mode runs without any database
 
@@ -61,22 +62,6 @@ Most providers are already supported. If yours is missing, feel free to open an 
 | **Delivery** | <img src=".github/img/logos/aws-cloudfront.svg" height="16" alt="" /> CloudFront &nbsp;·&nbsp; custom CDN domain &nbsp;·&nbsp; <img src=".github/img/logos/aws-s3.svg" height="16" alt="" /> S3 presigned URLs &nbsp;·&nbsp; <img src=".github/img/logos/google-cloud.svg" height="14" alt="" /> GCS signed URLs &nbsp;·&nbsp; <img src=".github/img/logos/azure.svg" height="14" alt="" /> Azure SAS URLs &nbsp;·&nbsp; direct serving |
 | **Cache** | <img src=".github/img/logos/redis.svg" height="14" alt="" /> Redis &nbsp;·&nbsp; in-memory |
 | **Key store** | <img src=".github/img/logos/aws-secrets-manager.svg" height="16" alt="" /> AWS Secrets Manager &nbsp;·&nbsp; <img src=".github/img/logos/google-cloud.svg" height="14" alt="" /> Google Secret Manager &nbsp;·&nbsp; environment variables &nbsp;·&nbsp; local key files &nbsp;·&nbsp; sealed in the database |
-
-### Rotate a signing certificate
-
-With the database control plane, apps whose keys are in the database, AWS Secrets Manager or Google Secret Manager can hold up to 20 signing keys. Apps using local key files or environment variables sign with one key.
-
-1. Open **App info → Signing keys**.
-   - **Database**: select **Generate signing key**.
-   - **AWS or Google**: store a new RSA key pair in two secrets the server can read (`npx eoas generate-certs` creates one). An admin then selects **Add key** and enters the two secret names. On Google, use a numbered version, not `latest`.
-2. Download the new certificate and set it as `updates.codeSigningCertificate` in your app. Set `updates.codeSigningMetadata.keyid` to the new key ID.
-3. Ship a new native build before the old certificate expires, with a new `runtimeVersion` ([Expo guide](https://docs.expo.dev/eas-update/code-signing/#key-rotation)).
-4. Keep both keys while you support both builds. Each build gets updates signed with the key it asks for, and with `main` if it names none.
-5. Select **Retire** once the builds of the old key can stop receiving updates. Wait 30 seconds for every replica to follow, then delete its secrets if no other app uses them.
-
-Never replace the value of a secret in place: add a new key instead.
-
-**Upgrade every replica first**, before you generate, add or retire a key. Do not roll back to a release without key rotation once a build ships with a new certificate or once `main` is retired: that build stops accepting updates, and an AWS app without `main` makes such a release exit when it signs.
 
 ## Deployment
 
