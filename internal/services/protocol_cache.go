@@ -81,8 +81,11 @@ func lastUpdateGenerationCacheKey(appId string, branchName string, runtimeVersio
 // ForgetLastUpdate moves the readers to a new cache key, for the same reason
 // as forgetAppConfig.
 func ForgetLastUpdate(appId string, branchName string, runtimeVersion string, platform types.Platform) {
+	lastUpdateCache := cache2.GetCache()
 	ttl := lastUpdateGenerationCacheTTLSeconds
-	_ = cache2.GetCache().Set(lastUpdateGenerationCacheKey(appId, branchName, runtimeVersion, platform), uuid.NewString(), &ttl)
+	_ = lastUpdateCache.Set(lastUpdateGenerationCacheKey(appId, branchName, runtimeVersion, platform), uuid.NewString(), &ttl)
+	// Where readers land when Redis evicts the generation or fails to read it.
+	lastUpdateCache.Delete(update2.ComputeLastUpdateCacheKey(appId, branchName, runtimeVersion, platform, ""))
 }
 
 func updateTypeCacheKey(update types.Update) string {

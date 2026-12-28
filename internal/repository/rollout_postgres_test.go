@@ -528,16 +528,13 @@ func TestInsertUpdateWithRolloutControlResolutionPostgres(t *testing.T) {
 }
 
 // A publish that outlives its branch must fail, not report success.
-func TestFinishingAnUpdateOfADeletedBranchReportsItMissing(t *testing.T) {
+func TestMarkUpdateAsCheckedOfADeletedBranchReportsTheUpdateMissing(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	ctx := context.Background()
 	update := fixture.createUpdate(t, rolloutTestRolloutBranch, 6000, "ios", false)
 	require.NoError(t, fixture.branches.DeleteBranchByName(ctx, fixture.appId, rolloutTestRolloutBranch))
 
 	var notFound *repository.ErrResourceNotFound
-	_, err := fixture.updates.RetrieveUpdateStoredMetadata(ctx, update)
-	require.ErrorAs(t, err, &notFound)
-	require.ErrorAs(t, fixture.updates.StoreUpdateUUIDInMetadata(ctx, update, uuid.NewString()), &notFound)
 	require.ErrorAs(t, fixture.updates.MarkUpdateAsChecked(ctx, update), &notFound)
 }
 

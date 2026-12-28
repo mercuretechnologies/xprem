@@ -235,6 +235,19 @@ func NewDeploymentService(branchService *BranchService, updateService *UpdateSer
 func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params ProcessUpdateParams) (string, error) {
 	// Once started, publishing runs to the end even if the CLI disconnects.
 	ctx = context.WithoutCancel(ctx)
+	updateUUID, err := s.verifyAndPublishUploadedUpdate(ctx, params)
+	if err == nil {
+		return updateUUID, nil
+	}
+	// Deleting the branch meanwhile can fail any step, each with its own error.
+	remainingUpdate, lookupErr := s.updateRepo.GetUpdate(ctx, params.AppID, params.BranchName, params.RuntimeVersion, params.UpdateID)
+	if lookupErr == nil && remainingUpdate == nil {
+		return "", &repository.ErrResourceNotFound{Resource: "update", Identifier: params.UpdateID}
+	}
+	return "", err
+}
+
+func (s *DeploymentService) verifyAndPublishUploadedUpdate(ctx context.Context, params ProcessUpdateParams) (string, error) {
 	// Read before the upsert, which would bring a branch deleted during the
 	// upload back, empty.
 	currentUpdate, err := s.updateRepo.GetUpdate(ctx, params.AppID, params.BranchName, params.RuntimeVersion, params.UpdateID)
