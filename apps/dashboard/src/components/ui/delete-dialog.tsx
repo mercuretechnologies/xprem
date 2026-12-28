@@ -17,6 +17,7 @@ type DeleteDialogProps = {
   title: string;
   resourceName: string | undefined;
   descriptionText: string;
+  action?: string;
   confirmButtonText?: string;
   isDeletingButtonText?: string;
 };
@@ -29,6 +30,7 @@ export const DeleteDialog = ({
   title,
   resourceName,
   descriptionText,
+  action = 'delete',
   confirmButtonText = 'Delete',
   isDeletingButtonText = 'Deleting...',
 }: DeleteDialogProps) => {
@@ -41,7 +43,7 @@ export const DeleteDialog = ({
           </div>
           <DialogTitle className="text-lg font-semibold tracking-tight mt-2">{title}</DialogTitle>
           <DialogDescription className="pt-1 text-left text-muted-foreground">
-            Are you sure you want to delete{' '}
+            Are you sure you want to {action}{' '}
             {resourceName && (
               <strong className="font-semibold text-foreground">"{resourceName}"</strong>
             )}

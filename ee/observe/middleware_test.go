@@ -28,6 +28,7 @@ func resetObserveCache(t *testing.T) {
 
 // countingAppRepo counts GetAppByID calls so the cache's effect is observable.
 type countingAppRepo struct {
+	services.SigningKeyWriter
 	calls   int64
 	unknown bool
 }

@@ -7,6 +7,7 @@ import (
 	"xprem/internal/bucket"
 	"xprem/internal/handlers"
 	"xprem/internal/helpers"
+	"xprem/internal/middleware"
 	"xprem/internal/services"
 
 	"github.com/gorilla/mux"
@@ -26,7 +27,8 @@ func (g publishGroup) route(method, path string, handler http.HandlerFunc, actio
 	if !strings.Contains(path, branchVar) {
 		panic("router: " + method + " " + path + " is a publish route but names no " + branchVar)
 	}
-	g.router.Handle(path, g.guard(action, routeBranch)(handler)).Methods(method)
+	limited := middleware.NewBodyLimitMiddleware(maxPublishBody)(handler)
+	g.router.Handle(path, g.guard(action, routeBranch)(limited)).Methods(method)
 }
 
 // uploadTokenRoute is route() for the one publish route whose branch comes

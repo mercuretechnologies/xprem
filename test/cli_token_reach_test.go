@@ -58,6 +58,7 @@ func TestPublishingTokenIsRefusedOnAppScopedReads(t *testing.T) {
 	for _, path := range []string{
 		"/api/apps/test-app-id",
 		"/api/apps/test-app-id/certificate",
+		"/api/apps/test-app-id/signing-keys/main/certificate",
 		"/api/apps/test-app-id/branches",
 		"/api/apps/test-app-id/channels",
 		"/api/apps/test-app-id/updates",

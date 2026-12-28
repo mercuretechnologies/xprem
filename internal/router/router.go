@@ -19,6 +19,12 @@ const (
 	branchVar     = "{" + branchVarName + "}"
 )
 
+const (
+	maxAPIBody = 1 << 20
+	// A publish request lists every file of the update.
+	maxPublishBody = 16 << 20
+)
+
 // NewRouter builds the whole routing table, one registerX call per audience:
 // infra, publish, ingest, client, pre-auth, dashboard assets, then the
 // authenticated account and app routes.
@@ -51,6 +57,7 @@ func NewRouter(container *AppContainer) *mux.Router {
 	// answered before the auth middleware; the catch-all makes it match.
 	apiSubrouter.Use(middleware.NewDashboardCORSMiddleware())
 	apiSubrouter.PathPrefix("/").HandlerFunc(func(http.ResponseWriter, *http.Request) {}).Methods(http.MethodOptions)
+	apiSubrouter.Use(middleware.NewBodyLimitMiddleware(maxAPIBody))
 	apiSubrouter.Use(middleware.NewAuthMiddleware(container.DashboardAuthService, container.CliAuthService))
 
 	// adminOnly guards the global administration surface (users, roles,

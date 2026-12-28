@@ -46,6 +46,7 @@
 - **Multi-app**: one server can host multiple applications
 - **Observability**: the xprem server can collect events & metrics from expo-observe and store everything in your own ClickHouse instance.
 - **End-to-end code signing**: the server signs every manifest with a private key you own; the matching certificate ships inside the app, and expo-updates refuses any update that does not verify against it: a compromised bucket or CDN cannot push code into your app.
+- **Signing key rotation**: an app can hold several signing keys, so a new build ships with a new certificate while older builds keep receiving updates signed with theirs.
 - **MCP server**: Your xprem server comes with an MCP server that allows agents to operate branches, channels and rollouts and query telemetry over OAuth, with per-user permissions
 - **Deployment**: Docker image, Helm chart, or a single static Go binary; a stateless mode runs without any database
 

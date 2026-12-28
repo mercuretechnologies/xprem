@@ -78,15 +78,34 @@ var secretAccessTimeout = 10 * time.Second
 // A failed read exits the process, except a slow one, and only when no value
 // is known: the refresh of a known value never exits.
 func FetchSecret(secretName string) string {
-	value, err := secretCache.Get(secretName)
+	value, err := ReadSecret(secretName)
 	if errors.Is(err, context.DeadlineExceeded) {
-		// A slow read is not worth exiting for: the next call reads again.
+		// A slow read is not worth exiting for: a later call reads again.
 		return ""
 	}
 	if err != nil {
 		log.Fatalf("Failed to retrieve secret %s: %v", secretName, err)
 	}
 	return value
+}
+
+// ReadSecret is FetchSecret without the exit: a failed read is returned.
+func ReadSecret(secretName string) (string, error) {
+	return secretCache.Get(secretName)
+}
+
+func ReadSecretWithoutRecordingFailure(secretName string) (string, error) {
+	return secretCache.GetWithoutRecordingFailure(secretName)
+}
+
+// FetchFreshSecret leaves the memo alone: a refused read would forget a value
+// in use, and the next FetchSecret would exit.
+func FetchFreshSecret(secretName string) (string, error) {
+	value, err := secretCache.Reread(secretName)
+	if err != nil {
+		log.Printf("Failed to read secret %s: %v", secretName, err)
+	}
+	return value, err
 }
 
 func readSecret(secretName string) (string, error) {
