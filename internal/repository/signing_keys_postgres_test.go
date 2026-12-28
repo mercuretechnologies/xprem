@@ -66,7 +66,7 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	t.Cleanup(func() { require.NoError(t, apps.DeleteAppByID(context.Background(), id)) })
 	if mode == config.KeysModeAWSSM {
 		// A key whose secrets this replica never read and cannot read.
-		require.NoError(t, apps.AddSigningKey(ctx, id, "gone", config.SigningKey{Keys: config.NewKeysConfig(mode, "gone-public", "gone-private")}))
+		require.NoError(t, apps.AddSigningKey(ctx, id, "gone", config.SigningKey{Keys: config.SecretManagerKeys(mode, "gone-public", "gone-private")}))
 	}
 	_, err = pool.Exec(ctx, "UPDATE apps SET created_at = now() - interval '9 years' WHERE id = $1", id)
 	require.NoError(t, err)
@@ -157,7 +157,7 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	require.NoError(t, err)
 	if mode == config.KeysModeAWSSM {
 		// A request racing the one above passed the same checks.
-		raced := config.SigningKey{Keys: config.NewKeysConfig(mode, nextPublicSecret, nextPrivateSecret)}
+		raced := config.SigningKey{Keys: config.SecretManagerKeys(mode, nextPublicSecret, nextPrivateSecret)}
 		require.ErrorIs(t, apps.AddSigningKey(ctx, id, uuid.NewString(), raced), repository.ErrSigningKeysChanged)
 		// It fails alone: the server and the other keys carry on.
 		require.Equal(t, http.StatusInternalServerError, poll(`sig, keyid="gone"`).Code)
@@ -216,8 +216,8 @@ func TestConcurrentSigningKeyRetirementsKeepAWorkingKey(t *testing.T) {
 			id, err := apps.InsertApp(ctx, main)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, apps.DeleteAppByID(context.Background(), id)) })
-			require.NoError(t, apps.AddSigningKey(ctx, id, "next", config.SigningKey{Keys: config.NewKeysConfig(config.KeysMode(mode), "", "next")}))
-			require.NoError(t, apps.AddSigningKey(ctx, id, "unreadable", config.SigningKey{Keys: config.NewKeysConfig(config.KeysMode(mode), "", "unreadable")}))
+			require.NoError(t, apps.AddSigningKey(ctx, id, "next", config.SigningKey{}))
+			require.NoError(t, apps.AddSigningKey(ctx, id, "unreadable", config.SigningKey{}))
 
 			start := make(chan struct{})
 			results := make(chan error, 2)

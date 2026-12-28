@@ -100,11 +100,12 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 		// Sealed under this app id, which is also the id the row is inserted
 		// with, so the binding is checked at unseal against the row the blob
 		// was actually read from. See keyStore.AppKeyAAD.
-		sealed, err := keyStore.SealKeyPair(appId.String(), config.MainSigningKeyID, pubPEM, privPEM)
+		sealedKeys, err := keyStore.SealKeyPair(appId.String(), config.MainSigningKeyID, pubPEM, privPEM)
 		if err != nil {
 			return "", fmt.Errorf("failed to seal the application signing keys: %w", err)
 		}
-		params.SealedPublicKey, params.SealedPrivateKey = &sealed.SealedPublicKey, &sealed.SealedPrivateKey
+		params.SealedPublicKey = &sealedKeys.SealedPublicKey
+		params.SealedPrivateKey = &sealedKeys.SealedPrivateKey
 
 	case config.KeysModeAWSSM:
 		params.AwsSecretIDPublic = &keysConfig.PublicSecretId
@@ -326,18 +327,18 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 // dates come from the creation of the key, so each call gives the same
 // certificate.
 func certificateOf(app config.AppConfig, keyID string) (string, error) {
-	key, _ := app.SigningKey(keyID)
+	signingKey, _ := app.SigningKey(keyID)
 	// A certificate goes into a build: memory may hold a secret from before
 	// it was corrected.
-	public, err := keyStore.SigningKeyHalf(app, keyID, true, keyStore.ReadFreshSecret)
+	publicKeyPEM, err := keyStore.ReadPublicKey(app, keyID, keyStore.ReadFreshSecret)
 	if err != nil {
 		return "", err
 	}
-	private, err := keyStore.SigningKeyHalf(app, keyID, false, keyStore.ReadFreshSecret)
+	privateKeyPEM, err := keyStore.ReadPrivateKey(app, keyID, keyStore.ReadFreshSecret)
 	if err != nil {
 		return "", err
 	}
-	return signingCertificate(public, private, app.Name, time.UnixMilli(key.CreatedAt))
+	return signingCertificate(publicKeyPEM, privateKeyPEM, app.Name, time.UnixMilli(signingKey.CreatedAt))
 }
 
 func signingCertificate(publicKey, privateKey, name string, createdAt time.Time) (string, error) {

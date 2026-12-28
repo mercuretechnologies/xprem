@@ -33,21 +33,21 @@ func SigningKeyIDs(app config.AppConfig) []string {
 }
 
 func (s *AppService) generateSigningKey(ctx context.Context, app config.AppConfig) (string, error) {
-	id := uuid.NewString()
-	public, private, err := crypto.GenerateRSAKeyPair()
+	keyID := uuid.NewString()
+	publicKeyPEM, privateKeyPEM, err := crypto.GenerateRSAKeyPair()
 	if err != nil {
 		return "", err
 	}
-	sealed, err := keyStore.SealKeyPair(app.Id, id, public, private)
+	sealedKeys, err := keyStore.SealKeyPair(app.Id, keyID, publicKeyPEM, privateKeyPEM)
 	if err != nil {
 		return "", err
 	}
-	key := config.SigningKey{Keys: sealed, CreatedAt: time.Now().UnixMilli()}
-	if err := s.appRepo.AddSigningKey(ctx, app.Id, id, key); err != nil {
+	signingKey := config.SigningKey{Keys: sealedKeys, CreatedAt: time.Now().UnixMilli()}
+	if err := s.appRepo.AddSigningKey(ctx, app.Id, keyID, signingKey); err != nil {
 		return "", err
 	}
-	s.signingKeyChanged(ctx, app, id, auditlog.ActionSigningKeyGenerated)
-	return id, nil
+	s.signingKeyChanged(ctx, app, keyID, auditlog.ActionSigningKeyGenerated)
+	return keyID, nil
 }
 
 func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, publicSecret, privateSecret string) (string, error) {
@@ -69,7 +69,7 @@ func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, pu
 			"a %s app signs with the one key of its configuration: only database, aws-secrets-manager and gcp-secret-manager apps can add a signing key", app.Keys.Mode)
 	}
 	key := config.SigningKey{
-		Keys:      config.NewKeysConfig(app.Keys.Mode, strings.TrimSpace(publicSecret), strings.TrimSpace(privateSecret)),
+		Keys:      config.SecretManagerKeys(app.Keys.Mode, strings.TrimSpace(publicSecret), strings.TrimSpace(privateSecret)),
 		CreatedAt: time.Now().UnixMilli(),
 	}
 	if err := checkSecretSigningKey(app, key); err != nil {
@@ -84,40 +84,41 @@ func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, pu
 }
 
 func checkSecretSigningKey(app config.AppConfig, key config.SigningKey) error {
-	publicSecret, privateSecret := key.Keys.Half(true), key.Keys.Half(false)
-	public, err := readNewKeySecret(app.Keys.Mode, "publicSecret", publicSecret)
+	publicSecretName, privateSecretName := key.Keys.PublicKeySource(), key.Keys.PrivateKeySource()
+	publicKeyPEM, err := readNewKeySecret(app.Keys.Mode, "publicSecret", publicSecretName)
 	if err != nil {
 		return err
 	}
-	private, err := readNewKeySecret(app.Keys.Mode, "privateSecret", privateSecret)
+	privateKeyPEM, err := readNewKeySecret(app.Keys.Mode, "privateSecret", privateSecretName)
 	if err != nil {
 		return err
 	}
-	publicKey, err := crypto.ParseRSAPublicKeyPEM(public)
+	publicKey, err := crypto.ParseRSAPublicKeyPEM(publicKeyPEM)
 	if err != nil {
-		return validation.Errorf("publicSecret", "secret %q is not a PEM-encoded RSA public key", publicSecret)
+		return validation.Errorf("publicSecret", "secret %q is not a PEM-encoded RSA public key", publicSecretName)
 	}
-	privateKey, err := crypto.ParseRSAPrivateKeyPEM(private)
+	privateKey, err := crypto.ParseRSAPrivateKeyPEM(privateKeyPEM)
 	if err != nil {
-		return validation.Errorf("privateSecret", "secret %q is not a PEM-encoded RSA private key", privateSecret)
+		return validation.Errorf("privateSecret", "secret %q is not a PEM-encoded RSA private key", privateSecretName)
 	}
 	if !privateKey.PublicKey.Equal(publicKey) {
 		return validation.Errorf("publicSecret", "the public key in secret %q does not match the private key in secret %q",
-			publicSecret, privateSecret)
+			publicSecretName, privateSecretName)
 	}
 	// A pair can parse and match, and still be one Go refuses to sign with.
-	if _, err := signingCertificate(public, private, app.Name, time.UnixMilli(key.CreatedAt)); err != nil {
-		return validation.Errorf("privateSecret", "the key in secret %q cannot sign: %v", privateSecret, err)
+	if _, err := signingCertificate(publicKeyPEM, privateKeyPEM, app.Name, time.UnixMilli(key.CreatedAt)); err != nil {
+		return validation.Errorf("privateSecret", "the key in secret %q cannot sign: %v", privateSecretName, err)
 	}
-	for _, id := range SigningKeyIDs(app) {
-		// Compared by the half that signs. A key whose private half cannot be
-		// read signs nothing, and is not compared.
-		known, err := keyStore.SigningKeyHalf(app, id, false, keyStore.ReadSecret)
+	for _, existingKeyID := range SigningKeyIDs(app) {
+		// Compared by the private key, the one that signs. A key whose private
+		// key cannot be read signs nothing, and is not compared.
+		existingPrivateKeyPEM, err := keyStore.ReadPrivateKey(app, existingKeyID, keyStore.ReadSecret)
 		if err != nil {
 			continue
 		}
-		if knownKey, err := crypto.ParseRSAPrivateKeyPEM(known); err == nil && knownKey.PublicKey.Equal(publicKey) {
-			return validation.Errorf("publicSecret", "this key pair is already signing key %q of the app", id)
+		existingPrivateKey, err := crypto.ParseRSAPrivateKeyPEM(existingPrivateKeyPEM)
+		if err == nil && existingPrivateKey.PublicKey.Equal(publicKey) {
+			return validation.Errorf("publicSecret", "this key pair is already signing key %q of the app", existingKeyID)
 		}
 	}
 	return nil
@@ -149,17 +150,18 @@ var ErrNoOtherWorkingSigningKey = errors.New("this key was not retired: no other
 
 func canSign(app config.AppConfig, keyID string) bool {
 	// Unsealing exits when the first read of the master key fails.
-	if secretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretID != "" && app.Keys.Mode == config.KeysModeDatabase {
-		if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, secretID); err != nil {
+	masterKeySecretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID")
+	if app.Keys.Mode == config.KeysModeDatabase && masterKeySecretID != "" {
+		if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, masterKeySecretID); err != nil {
 			return false
 		}
 	}
 	// Not from memory: the secret may be gone since.
-	private, err := keyStore.SigningKeyHalf(app, keyID, false, keyStore.ReadFreshSecret)
+	privateKeyPEM, err := keyStore.ReadPrivateKey(app, keyID, keyStore.ReadFreshSecret)
 	if err != nil {
 		return false
 	}
-	_, err = crypto.SignRSASHA256("", private)
+	_, err = crypto.SignRSASHA256("", privateKeyPEM)
 	return err == nil
 }
 

@@ -25,7 +25,7 @@ func TestAdditionalKeysRemainBoundToAppAndKeyID(t *testing.T) {
 	_, err = PrivateSigningKey(app, "other")
 	require.Error(t, err)
 	app.Id = "app-b"
-	_, err = SigningKeyHalf(app, "new", true, ReadSecret)
+	_, err = ReadPublicKey(app, "new", ReadSecret)
 	require.Error(t, err)
 }
 

@@ -81,38 +81,49 @@ const MainSigningKeyID = "main"
 // MaxSigningKeys counts the main key.
 const MaxSigningKeys = 20
 
-// NewKeysConfig sets the two fields its mode uses.
-func NewKeysConfig(mode KeysMode, public, private string) KeysConfig {
-	k := KeysConfig{Mode: mode}
-	publicHalf, privateHalf := k.halves()
-	*publicHalf, *privateHalf = public, private
-	return k
-}
-
-// Half returns what the mode holds of one half of the key: a file path, a
-// secret name, or the key itself, base64-encoded or sealed.
-func (k KeysConfig) Half(public bool) string {
-	publicHalf, privateHalf := k.halves()
-	if public {
-		return *publicHalf
-	}
-	return *privateHalf
-}
-
-func (k *KeysConfig) halves() (public, private *string) {
+// PublicKeySource returns what the mode stores for the public key: a file path
+// (local), a secret name (aws-secrets-manager, gcp-secret-manager), the key in
+// base64 (environment) or the sealed key (database).
+func (k KeysConfig) PublicKeySource() string {
 	switch k.Mode {
 	case KeysModeLocal:
-		return &k.PublicPath, &k.PrivatePath
+		return k.PublicPath
 	case KeysModeAWSSM:
-		return &k.PublicSecretId, &k.PrivateSecretId
+		return k.PublicSecretId
 	case KeysModeEnvironment:
-		return &k.PublicB64, &k.PrivateB64
+		return k.PublicB64
 	case KeysModeDatabase:
-		return &k.SealedPublicKey, &k.SealedPrivateKey
+		return k.SealedPublicKey
 	case KeysModeGCPSM:
-		return &k.PublicSecretVersionName, &k.PrivateSecretVersionName
+		return k.PublicSecretVersionName
 	}
-	return new(string), new(string)
+	return ""
+}
+
+// PrivateKeySource is PublicKeySource for the private key.
+func (k KeysConfig) PrivateKeySource() string {
+	switch k.Mode {
+	case KeysModeLocal:
+		return k.PrivatePath
+	case KeysModeAWSSM:
+		return k.PrivateSecretId
+	case KeysModeEnvironment:
+		return k.PrivateB64
+	case KeysModeDatabase:
+		return k.SealedPrivateKey
+	case KeysModeGCPSM:
+		return k.PrivateSecretVersionName
+	}
+	return ""
+}
+
+// SecretManagerKeys returns the KeysConfig of a key held in two secrets of AWS
+// Secrets Manager or Google Secret Manager.
+func SecretManagerKeys(mode KeysMode, publicSecretName, privateSecretName string) KeysConfig {
+	if mode == KeysModeGCPSM {
+		return KeysConfig{Mode: mode, PublicSecretVersionName: publicSecretName, PrivateSecretVersionName: privateSecretName}
+	}
+	return KeysConfig{Mode: mode, PublicSecretId: publicSecretName, PrivateSecretId: privateSecretName}
 }
 
 // A signing key of an app, and the date its certificate starts from. The main
@@ -140,19 +151,26 @@ type AppConfig struct {
 	CreatedAt             time.Duration `json:"createTime,omitempty"`
 }
 
-func (app AppConfig) SigningKey(id string) (SigningKey, bool) {
+// SigningKey returns the signing key of the app that has this ID. exists is
+// false for an ID the app does not have, and for a main key that was retired.
+func (app AppConfig) SigningKey(id string) (key SigningKey, exists bool) {
 	if id != MainSigningKeyID {
-		key, ok := app.AdditionalSigningKeys[id]
-		return key, ok
+		key, exists = app.AdditionalSigningKeys[id]
+		return key, exists
 	}
-	main := SigningKey{Keys: app.Keys, CreatedAt: int64(app.CreatedAt)}
-	// A retired main key leaves its private half empty.
-	return main, !app.Keys.Mode.SupportsAdditionalSigningKeys() || app.Keys.Half(false) != ""
+	mainKey := SigningKey{Keys: app.Keys, CreatedAt: int64(app.CreatedAt)}
+	return mainKey, !app.mainKeyIsRetired()
+}
+
+// Retiring the main key erases it from the app. Only the modes that can hold
+// several keys can retire it.
+func (app AppConfig) mainKeyIsRetired() bool {
+	return app.Keys.Mode.SupportsAdditionalSigningKeys() && app.Keys.PrivateKeySource() == ""
 }
 
 func (app AppConfig) HasSigningKey(id string) bool {
-	_, ok := app.SigningKey(id)
-	return ok
+	_, exists := app.SigningKey(id)
+	return exists
 }
 
 func (mode KeysMode) SupportsAdditionalSigningKeys() bool {

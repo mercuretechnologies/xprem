@@ -80,7 +80,7 @@ func TestAppConfigRefillRacingARetireIsNeverServed(t *testing.T) {
 	repo := &racingAppRepo{app: config.AppConfig{
 		Id:                    appId,
 		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPrivateKey: sealed},
-		AdditionalSigningKeys: config.SigningKeys{"next": {Keys: config.NewKeysConfig(config.KeysModeDatabase, "sealed", "sealed")}},
+		AdditionalSigningKeys: config.SigningKeys{"next": {Keys: config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: "sealed", SealedPrivateKey: "sealed"}}},
 	}}
 	appService := NewAppService(repo)
 	protocolService := NewExpoProtocolService(repo, nil, nil, nil, nil, nil, nil)

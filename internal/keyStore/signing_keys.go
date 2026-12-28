@@ -11,80 +11,96 @@ import (
 
 var ErrUnknownSigningKey = errors.New("unknown or retired signing key")
 
-// A secretReader is ReadSecret, or ReadFreshSecret for a caller that must not
-// act on an old value.
-type secretReader = func(mode config.KeysMode, name string) (string, error)
+// A SecretReader reads a secret of AWS Secrets Manager or Google Secret
+// Manager by its name. It is ReadSecret, or ReadFreshSecret for a caller that
+// must not act on a value read earlier.
+type SecretReader = func(mode config.KeysMode, secretName string) (string, error)
 
-// PrivateSigningKey returns the PEM private key the app signs with.
+// PrivateSigningKey returns the PEM private key the app signs a manifest with.
+// Secrets come from memory when they were read recently.
 func PrivateSigningKey(app config.AppConfig, keyID string) (string, error) {
-	read := ReadSecret
+	readSecret := ReadSecret
 	if keyID == config.MainSigningKeyID {
-		read = readMainSecret
+		readSecret = readMainKeySecret
 	}
-	return SigningKeyHalf(app, keyID, false, read)
+	return ReadPrivateKey(app, keyID, readSecret)
 }
 
-// SigningKeyHalf returns the PEM of one half of a signing key of the app, the
+// ReadPublicKey returns the PEM public key of one signing key of the app, the
 // main one or an additional one, in every keys mode.
-func SigningKeyHalf(app config.AppConfig, keyID string, public bool, read secretReader) (string, error) {
-	key, ok := app.SigningKey(keyID)
-	if !ok {
+func ReadPublicKey(app config.AppConfig, keyID string, readSecret SecretReader) (string, error) {
+	return readKey(app, keyID, true, readSecret)
+}
+
+// ReadPrivateKey is ReadPublicKey for the private key.
+func ReadPrivateKey(app config.AppConfig, keyID string, readSecret SecretReader) (string, error) {
+	return readKey(app, keyID, false, readSecret)
+}
+
+func readKey(app config.AppConfig, keyID string, wantPublicKey bool, readSecret SecretReader) (string, error) {
+	signingKey, exists := app.SigningKey(keyID)
+	if !exists {
 		return "", ErrUnknownSigningKey
 	}
-	half := key.Keys.Half(public)
-	var pem string
-	var err error
-	switch key.Keys.Mode {
-	case config.KeysModeLocal:
-		pem = readPEMFile(half)
-	case config.KeysModeEnvironment:
-		pem = decodeB64(half)
-	case config.KeysModeDatabase:
-		pem, err = unseal(half, keyAAD(app.Id, keyID, public))
-	case config.KeysModeAWSSM, config.KeysModeGCPSM:
-		pem, err = read(key.Keys.Mode, half)
+	source := signingKey.Keys.PrivateKeySource()
+	if wantPublicKey {
+		source = signingKey.Keys.PublicKeySource()
 	}
-	if err == nil && pem == "" {
+	var keyPEM string
+	var err error
+	switch signingKey.Keys.Mode {
+	case config.KeysModeLocal:
+		keyPEM = readPEMFile(source)
+	case config.KeysModeEnvironment:
+		keyPEM = decodeB64(source)
+	case config.KeysModeDatabase:
+		keyPEM, err = unseal(source, sealedKeyAAD(app.Id, keyID, wantPublicKey))
+	case config.KeysModeAWSSM, config.KeysModeGCPSM:
+		keyPEM, err = readSecret(signingKey.Keys.Mode, source)
+	}
+	if err == nil && keyPEM == "" {
 		err = errors.New("could not load the app signing key")
 	}
-	return pem, err
+	return keyPEM, err
 }
 
-// SealKeyPair seals a key pair the way mode=database stores it.
-func SealKeyPair(appID, keyID, publicKey, privateKey string) (config.KeysConfig, error) {
-	master := []byte(ReadDBKeysMasterKey())
-	public, err := crypto.SealAESGCM([]byte(publicKey), master, keyAAD(appID, keyID, true))
+// SealKeyPair encrypts a key pair with the master key, the way mode=database
+// stores it.
+func SealKeyPair(appID, keyID, publicKeyPEM, privateKeyPEM string) (config.KeysConfig, error) {
+	masterKey := []byte(ReadDBKeysMasterKey())
+	sealedPublicKey, err := crypto.SealAESGCM([]byte(publicKeyPEM), masterKey, sealedKeyAAD(appID, keyID, true))
 	if err != nil {
 		return config.KeysConfig{}, err
 	}
-	private, err := crypto.SealAESGCM([]byte(privateKey), master, keyAAD(appID, keyID, false))
+	sealedPrivateKey, err := crypto.SealAESGCM([]byte(privateKeyPEM), masterKey, sealedKeyAAD(appID, keyID, false))
 	if err != nil {
 		return config.KeysConfig{}, err
 	}
-	return config.NewKeysConfig(config.KeysModeDatabase, public, private), nil
+	return config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: sealedPublicKey, SealedPrivateKey: sealedPrivateKey}, nil
 }
 
-func unseal(sealed string, aad []byte) (string, error) {
-	pem, err := crypto.UnsealAESGCM(sealed, []byte(ReadDBKeysMasterKey()), aad)
-	return string(pem), err
+func unseal(sealedKey string, aad []byte) (string, error) {
+	keyPEM, err := crypto.UnsealAESGCM(sealedKey, []byte(ReadDBKeysMasterKey()), aad)
+	return string(keyPEM), err
 }
 
-// keyAAD is AppKeyAAD for one key of the app. The main key keeps the value it
-// had when an app had a single key. The other IDs are server-issued UUIDs.
-func keyAAD(appID, keyID string, public bool) []byte {
+// sealedKeyAAD is AppKeyAAD for one key of the app: a sealed key only opens
+// for the app and the key ID it was sealed for. The main key keeps the value
+// it had when an app had a single key. The other IDs are server-issued UUIDs.
+func sealedKeyAAD(appID, keyID string, isPublicKey bool) []byte {
 	if keyID != config.MainSigningKeyID {
 		appID += "|" + keyID
 	}
-	return AppKeyAAD(appID, public)
+	return AppKeyAAD(appID, isPublicKey)
 }
 
-// readMainSecret reads a secret of the main key as before an app could have
-// several: aws.FetchSecret exits the process when a first read is refused.
-func readMainSecret(mode config.KeysMode, name string) (string, error) {
+// readMainKeySecret reads a secret of the main key as before an app could have
+// several keys: aws.FetchSecret exits the process when a first read is refused.
+func readMainKeySecret(mode config.KeysMode, secretName string) (string, error) {
 	if mode == config.KeysModeAWSSM {
-		return aws.FetchSecret(name), nil
+		return aws.FetchSecret(secretName), nil
 	}
-	return ReadSecret(mode, name)
+	return ReadSecret(mode, secretName)
 }
 
 // ReadSecret returns the value of a secret of the mode's manager, from memory

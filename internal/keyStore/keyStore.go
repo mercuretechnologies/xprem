@@ -15,14 +15,14 @@ import (
 // in every keys mode. It returns "" when the key is not configured or cannot
 // be read, except in aws-secrets-manager mode, where aws.FetchSecret exits.
 func MainPublicKey(app config.AppConfig) string {
-	key, _ := SigningKeyHalf(app, config.MainSigningKeyID, true, readMainSecret)
-	return key
+	publicKeyPEM, _ := ReadPublicKey(app, config.MainSigningKeyID, readMainKeySecret)
+	return publicKeyPEM
 }
 
 // MainPrivateKey is MainPublicKey for the private half.
 func MainPrivateKey(app config.AppConfig) string {
-	key, _ := SigningKeyHalf(app, config.MainSigningKeyID, false, readMainSecret)
-	return key
+	privateKeyPEM, _ := ReadPrivateKey(app, config.MainSigningKeyID, readMainKeySecret)
+	return privateKeyPEM
 }
 
 // AppKeyAAD binds a mode=database sealed key blob to the app id it belongs to
