@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"maps"
 	"regexp"
@@ -148,7 +150,7 @@ func readNewKeySecret(mode config.KeysMode, field, name string) (string, error) 
 
 var ErrNoOtherWorkingSigningKey = errors.New("this key was not retired: no other signing key of the app can be read and can sign right now")
 
-func canSign(app config.AppConfig, keyID string) bool {
+func hasUsableCertificate(app config.AppConfig, keyID string) bool {
 	// Unsealing exits when the first read of the master key fails.
 	masterKeySecretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID")
 	if app.Keys.Mode == config.KeysModeDatabase && masterKeySecretID != "" {
@@ -156,13 +158,13 @@ func canSign(app config.AppConfig, keyID string) bool {
 			return false
 		}
 	}
-	// Not from memory: the secret may be gone since.
-	privateKeyPEM, err := keyStore.ReadPrivateKey(app, keyID, keyStore.ReadFreshSecret)
+	certificatePEM, err := certificateOf(app, keyID)
 	if err != nil {
 		return false
 	}
-	_, err = crypto.SignRSASHA256("", privateKeyPEM)
-	return err == nil
+	block, _ := pem.Decode([]byte(certificatePEM))
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	return err == nil && time.Now().Before(certificate.NotAfter)
 }
 
 func (s *AppService) RetireSigningKey(ctx context.Context, app config.AppConfig, keyID string) error {
@@ -175,7 +177,7 @@ func (s *AppService) RetireSigningKey(ctx context.Context, app config.AppConfig,
 	others := slices.DeleteFunc(SigningKeyIDs(app), func(id string) bool { return id == keyID })
 	otherKeyID := ""
 	if len(others) > 0 {
-		working := slices.IndexFunc(others, func(id string) bool { return canSign(app, id) })
+		working := slices.IndexFunc(others, func(id string) bool { return hasUsableCertificate(app, id) })
 		if working < 0 {
 			return ErrNoOtherWorkingSigningKey
 		}

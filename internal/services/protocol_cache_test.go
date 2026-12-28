@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 	"xprem/config"
 	cache2 "xprem/internal/cache"
 	"xprem/internal/crypto"
@@ -67,19 +68,19 @@ func TestAppConfigRefillRacingARetireIsNeverServed(t *testing.T) {
 	t.Setenv("DB_URL", "postgres://stub")
 	ctx := context.Background()
 	appId := uuid.NewString()
-	masterKey := make([]byte, 32)
-	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(masterKey))
-	_, private, err := crypto.GenerateRSAKeyPair()
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	public, private, err := crypto.GenerateRSAKeyPair()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := crypto.SealAESGCM([]byte(private), masterKey, keyStore.AppKeyAAD(appId, false))
+	sealed, err := keyStore.SealKeyPair(appId, config.MainSigningKeyID, public, private)
 	if err != nil {
 		t.Fatal(err)
 	}
 	repo := &racingAppRepo{app: config.AppConfig{
 		Id:                    appId,
-		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPrivateKey: sealed},
+		Keys:                  sealed,
+		CreatedAt:             time.Duration(time.Now().UnixMilli()),
 		AdditionalSigningKeys: config.SigningKeys{"next": {Keys: config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: "sealed", SealedPrivateKey: "sealed"}}},
 	}}
 	appService := NewAppService(repo)

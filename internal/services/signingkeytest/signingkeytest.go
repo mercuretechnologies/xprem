@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 	"xprem/config"
 	"xprem/internal/crypto"
 	"xprem/internal/keyStore"
@@ -190,7 +191,14 @@ func Run(t *testing.T, mode config.KeysMode, name func(string) string, set func(
 	set(name("private"), "")
 	require.ErrorIs(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID), services.ErrNoOtherWorkingSigningKey)
 	require.Empty(t, repo.keptKeyID)
+	// Readable again, but its two halves do not match, then its certificate has expired.
+	set(name("private"), mainPrivate)
+	require.ErrorIs(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID), services.ErrNoOtherWorkingSigningKey)
 	set(name("private"), private)
+	valid := repo.app.AdditionalSigningKeys[keyID]
+	repo.app.AdditionalSigningKeys[keyID] = config.SigningKey{Keys: valid.Keys, CreatedAt: time.Now().AddDate(-11, 0, 0).UnixMilli()}
+	require.ErrorIs(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID), services.ErrNoOtherWorkingSigningKey)
+	repo.app.AdditionalSigningKeys[keyID] = valid
 	require.NoError(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID))
 	require.Equal(t, keyID, repo.keptKeyID)
 
@@ -209,7 +217,9 @@ func Run(t *testing.T, mode config.KeysMode, name func(string) string, set func(
 	// As on a replica that never read them: the first read of a secret is the
 	// one aws.FetchSecret exits on.
 	repo.app.Keys.PrivateSecretId, repo.app.Keys.PrivateSecretVersionName = name("gone"), name("gone")
-	repo.app.AdditionalSigningKeys["gone"] = config.SigningKey{Keys: config.SecretManagerKeys(mode, name("gone-public"), name("gone-private"))}
+	repo.app.AdditionalSigningKeys["gone"] = config.SigningKey{
+		Keys: config.SecretManagerKeys(mode, name("gone-public"), name("gone-private")), CreatedAt: time.Now().UnixMilli(),
+	}
 	_, err = keyStore.PrivateSigningKey(repo.app, "gone")
 	assert.Error(t, err)
 	_, err = service.CertificateFor(ctx, repo.app, "gone")
@@ -223,6 +233,7 @@ func Run(t *testing.T, mode config.KeysMode, name func(string) string, set func(
 	assert.Equal(t, private, signingKey)
 
 	// Readable again: the key a retirement relies on signs at once.
+	set(name("gone-public"), public)
 	set(name("gone-private"), private)
 	repo.app.AdditionalSigningKeys = config.SigningKeys{"gone": repo.app.AdditionalSigningKeys["gone"]}
 	require.NoError(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID))
