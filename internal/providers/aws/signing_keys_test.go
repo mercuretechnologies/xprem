@@ -4,6 +4,7 @@ import (
 	"testing"
 	"xprem/config"
 	"xprem/internal/providers/aws"
+	"xprem/internal/services"
 	"xprem/internal/services/signingkeytest"
 
 	"github.com/google/uuid"
@@ -26,4 +27,15 @@ func TestRefusedFreshReadKeepsTheValueInUse(t *testing.T) {
 	_, err := aws.FetchFreshSecret(name)
 	require.Error(t, err)
 	require.Equal(t, "main key", aws.FetchSecret(name))
+}
+
+func TestRetiringADatabaseKeyDoesNotExitWithoutTheMasterKey(t *testing.T) {
+	signingkeytest.UseAWSSecrets(t)
+	t.Setenv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID", uuid.NewString())
+	app := config.AppConfig{
+		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPrivateKey: "sealed"},
+		AdditionalSigningKeys: config.SigningKeys{"next": {SealedPrivateKey: "sealed"}},
+	}
+	err := services.NewAppService(nil).RetireSigningKey(t.Context(), app, config.MainSigningKeyID)
+	require.ErrorIs(t, err, services.ErrNoOtherWorkingSigningKey)
 }

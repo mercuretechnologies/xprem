@@ -137,9 +137,9 @@ func (s *PostgresAppRepository) AddSigningKey(ctx context.Context, appID, keyID 
 	return err
 }
 
-func (s *PostgresAppRepository) RetireSigningKey(ctx context.Context, appID, keyID string) error {
+func (s *PostgresAppRepository) RetireSigningKey(ctx context.Context, appID, keyID, otherKeyID string) error {
 	n, err := s.engine.Queries.RetireAppSigningKey(ctx, pgdb.RetireAppSigningKeyParams{
-		AppID: ToPgUUID(appID), KeyID: keyID,
+		AppID: ToPgUUID(appID), KeyID: keyID, OtherKeyID: otherKeyID,
 	})
 	if err == nil && n == 0 {
 		return ErrSigningKeysChanged

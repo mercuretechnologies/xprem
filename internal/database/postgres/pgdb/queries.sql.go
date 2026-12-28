@@ -6034,25 +6034,24 @@ SET sealed_public_key = CASE WHEN $1::text = 'main' THEN NULL ELSE sealed_public
     additional_signing_keys = additional_signing_keys - $1::text,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $2 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
-  AND CASE WHEN $1 = 'main'
-      THEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
-           AND additional_signing_keys <> '{}'::jsonb
-      ELSE additional_signing_keys ? $1 AND
-           (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
-            OR additional_signing_keys - $1::text <> '{}'::jsonb)
-      END
+  AND $1 <> $3::text
+  AND CASE WHEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+      THEN additional_signing_keys || '{"main": null}'::jsonb
+      ELSE additional_signing_keys
+      END ?& ARRAY[$1, $3]
 `
 
 type RetireAppSigningKeyParams struct {
-	KeyID string      `json:"key_id"`
-	AppID pgtype.UUID `json:"app_id"`
+	KeyID      string      `json:"key_id"`
+	AppID      pgtype.UUID `json:"app_id"`
+	OtherKeyID string      `json:"other_key_id"`
 }
 
-// Check the other active keys on the row being updated. Two operators retiring
-// different keys concurrently cannot both remove the last usable key.
+// other_key_id is a key known to sign. Checked on the row being updated: two
+// operators retiring different keys at once cannot leave the app without one.
 // concat skips NULLs: the main key exists while its mode's private half is set.
 func (q *Queries) RetireAppSigningKey(ctx context.Context, arg RetireAppSigningKeyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, retireAppSigningKey, arg.KeyID, arg.AppID)
+	result, err := q.db.Exec(ctx, retireAppSigningKey, arg.KeyID, arg.AppID, arg.OtherKeyID)
 	if err != nil {
 		return 0, err
 	}

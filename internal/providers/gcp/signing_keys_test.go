@@ -16,9 +16,9 @@ func TestSigningKeysInSecretManager(t *testing.T) {
 	gcp.UseFakeSecretManager(t, func(w http.ResponseWriter, r *http.Request) {
 		versionName := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/"), ":access")
 		mu.Lock()
-		value, known := values[versionName]
+		value := values[versionName]
 		mu.Unlock()
-		if !known {
+		if value == "" {
 			gcp.WriteSecretManagerError(w, http.StatusNotFound)
 			return
 		}

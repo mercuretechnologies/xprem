@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"regexp"
 	"slices"
@@ -19,7 +20,8 @@ import (
 
 type SigningKeyWriter interface {
 	AddSigningKey(ctx context.Context, appID, keyID string, pair config.SigningKey) error
-	RetireSigningKey(ctx context.Context, appID, keyID string) error
+	// RetireSigningKey refuses when otherKeyID is not an active key.
+	RetireSigningKey(ctx context.Context, appID, keyID, otherKeyID string) error
 }
 
 func SigningKeyIDs(app config.AppConfig) []string {
@@ -144,6 +146,31 @@ func readNewKeySecret(mode config.KeysMode, field, name string) (string, error) 
 	return value, nil
 }
 
+var ErrNoOtherWorkingSigningKey = errors.New("this key was not retired: no other signing key of the app can be read and can sign right now")
+
+func canSign(app config.AppConfig, keyID string) bool {
+	var private string
+	var err error
+	if app.Keys.Mode == config.KeysModeDatabase {
+		// PrivateSigningKey exits when the first read of the master key fails.
+		if secretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretID != "" {
+			if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, secretID, false); err != nil {
+				return false
+			}
+		}
+		private, err = keyStore.PrivateSigningKey(app, keyID)
+	} else {
+		// Not from the memo: the secret may be gone since.
+		_, name := keyStore.SecretNames(app, keyID)
+		private, err = keyStore.ReadSecret(app.Keys.Mode, name, true)
+	}
+	if err != nil {
+		return false
+	}
+	_, err = crypto.SignRSASHA256("", private)
+	return err == nil
+}
+
 func (s *AppService) RetireSigningKey(ctx context.Context, app config.AppConfig, keyID string) error {
 	if !app.Keys.Mode.RotatesSigningKeys() {
 		return validation.Errorf("keys.mode", "a %s app signs with the one key of its configuration: it has no signing key to retire", app.Keys.Mode)
@@ -151,7 +178,16 @@ func (s *AppService) RetireSigningKey(ctx context.Context, app config.AppConfig,
 	if !app.HasSigningKey(keyID) {
 		return keyStore.ErrUnknownSigningKey
 	}
-	if err := s.appRepo.RetireSigningKey(ctx, app.Id, keyID); err != nil {
+	others := slices.DeleteFunc(SigningKeyIDs(app), func(id string) bool { return id == keyID })
+	otherKeyID := ""
+	if len(others) > 0 {
+		working := slices.IndexFunc(others, func(id string) bool { return canSign(app, id) })
+		if working < 0 {
+			return ErrNoOtherWorkingSigningKey
+		}
+		otherKeyID = others[working]
+	}
+	if err := s.appRepo.RetireSigningKey(ctx, app.Id, keyID, otherKeyID); err != nil {
 		return err
 	}
 	s.signingKeyChanged(ctx, app, keyID, auditlog.ActionSigningKeyRetired)

@@ -292,7 +292,7 @@ func renderSigningKeyError(w http.ResponseWriter, err error) {
 		handlers.RenderError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, keyStore.ErrUnknownSigningKey):
 		handlers.RenderError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, repository.ErrSigningKeysChanged):
+	case errors.Is(err, repository.ErrSigningKeysChanged), errors.Is(err, services.ErrNoOtherWorkingSigningKey):
 		handlers.RenderError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, repository.ErrNotSupportedInStatelessMode):
 		handlers.RenderError(w, http.StatusBadRequest, "Signing keys can only be added or retired with the database control plane.")

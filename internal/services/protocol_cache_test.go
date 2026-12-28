@@ -2,11 +2,14 @@ package services
 
 import (
 	"context"
+	"encoding/base64"
 	"maps"
 	"strings"
 	"testing"
 	"xprem/config"
 	cache2 "xprem/internal/cache"
+	"xprem/internal/crypto"
+	"xprem/internal/keyStore"
 	"xprem/internal/types"
 	"xprem/internal/version"
 
@@ -51,7 +54,7 @@ func (r *racingAppRepo) GetAppByID(_ context.Context, _ string) (config.AppConfi
 	return app, nil
 }
 
-func (r *racingAppRepo) RetireSigningKey(_ context.Context, _, keyID string) error {
+func (r *racingAppRepo) RetireSigningKey(_ context.Context, _, keyID, _ string) error {
 	keys := maps.Clone(r.app.AdditionalSigningKeys)
 	delete(keys, keyID)
 	r.app.AdditionalSigningKeys = keys
@@ -64,9 +67,19 @@ func TestAppConfigRefillRacingARetireIsNeverServed(t *testing.T) {
 	t.Setenv("DB_URL", "postgres://stub")
 	ctx := context.Background()
 	appId := uuid.NewString()
+	masterKey := make([]byte, 32)
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(masterKey))
+	_, private, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := crypto.SealAESGCM([]byte(private), masterKey, keyStore.AppKeyAAD(appId, false))
+	if err != nil {
+		t.Fatal(err)
+	}
 	repo := &racingAppRepo{app: config.AppConfig{
 		Id:                    appId,
-		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPrivateKey: "sealed"},
+		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPrivateKey: sealed},
 		AdditionalSigningKeys: config.SigningKeys{"next": {SealedCertificate: "sealed", SealedPrivateKey: "sealed"}},
 	}}
 	appService := NewAppService(repo)

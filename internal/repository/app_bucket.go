@@ -14,7 +14,7 @@ func (s *BucketAppRepository) AddSigningKey(context.Context, string, string, con
 	return ErrNotSupportedInStatelessMode
 }
 
-func (s *BucketAppRepository) RetireSigningKey(context.Context, string, string) error {
+func (s *BucketAppRepository) RetireSigningKey(context.Context, string, string, string) error {
 	return ErrNotSupportedInStatelessMode
 }
 

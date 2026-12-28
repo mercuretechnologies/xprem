@@ -68,11 +68,17 @@ func UseAWSSecrets(t *testing.T) (set func(name, value string)) {
 
 type appRepo struct {
 	services.AppRepository
-	app config.AppConfig
+	app       config.AppConfig
+	keptKeyID string
 }
 
 func (r *appRepo) AddSigningKey(_ context.Context, _, keyID string, key config.SigningKey) error {
 	r.app.AdditionalSigningKeys[keyID] = key
+	return nil
+}
+
+func (r *appRepo) RetireSigningKey(_ context.Context, _, _, otherKeyID string) error {
+	r.keptKeyID = otherKeyID
 	return nil
 }
 
@@ -184,6 +190,14 @@ func Run(t *testing.T, mode config.KeysMode, name func(string) string, set func(
 	}
 	_, err = service.AddSigningKey(ctx, repo.app, name("public"), name("private"))
 	assert.ErrorContains(t, err, "already signing key")
+
+	// The value of the only other key is still in memory, its secret is gone.
+	set(name("private"), "")
+	require.ErrorIs(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID), services.ErrNoOtherWorkingSigningKey)
+	require.Empty(t, repo.keptKeyID)
+	set(name("private"), private)
+	require.NoError(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID))
+	require.Equal(t, keyID, repo.keptKeyID)
 
 	// Refused here, then corrected in place and added through another replica:
 	// this one still holds the refused pair in memory.

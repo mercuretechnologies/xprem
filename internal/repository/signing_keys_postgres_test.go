@@ -176,7 +176,7 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	require.ErrorIs(t, service.RetireSigningKey(ctx, app, nextID), repository.ErrSigningKeysChanged)
 }
 
-func TestConcurrentSigningKeyRetirementsKeepOneKey(t *testing.T) {
+func TestConcurrentSigningKeyRetirementsKeepAWorkingKey(t *testing.T) {
 	_, pool := setupBranchStore(t)
 	apps := repository.NewPostgresAppRepository(&database.Engine{DB: pool, Queries: pgdb.New(pool)})
 	ctx := t.Context()
@@ -191,14 +191,15 @@ func TestConcurrentSigningKeyRetirementsKeepOneKey(t *testing.T) {
 			id, err := apps.InsertApp(ctx, main)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, apps.DeleteAppByID(context.Background(), id)) })
-			require.NoError(t, apps.AddSigningKey(ctx, id, "next", config.SigningKey{}))
+			require.NoError(t, apps.AddSigningKey(ctx, id, "next", config.SigningKey{PrivateSecret: "next"}))
+			require.NoError(t, apps.AddSigningKey(ctx, id, "unreadable", config.SigningKey{PrivateSecret: "unreadable"}))
 
 			start := make(chan struct{})
 			results := make(chan error, 2)
-			for _, keyID := range []string{"main", "next"} {
+			for keyID, otherKeyID := range map[string]string{"main": "next", "next": "main"} {
 				go func() {
 					<-start
-					results <- apps.RetireSigningKey(ctx, id, keyID)
+					results <- apps.RetireSigningKey(ctx, id, keyID, otherKeyID)
 				}()
 			}
 			close(start)
@@ -207,7 +208,7 @@ func TestConcurrentSigningKeyRetirementsKeepOneKey(t *testing.T) {
 				(second == nil && errors.Is(first, repository.ErrSigningKeysChanged)), "retirements returned %v and %v", first, second)
 			app, err := apps.GetAppByID(ctx, id)
 			require.NoError(t, err)
-			require.Len(t, services.SigningKeyIDs(app), 1)
+			require.Len(t, services.SigningKeyIDs(app), 2)
 		})
 	}
 }

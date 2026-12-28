@@ -27,8 +27,8 @@ WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-sec
                   WHERE known.value->>'privateSecret' = @key_pair::jsonb->>'privateSecret');
 
 -- name: RetireAppSigningKey :execrows
--- Check the other active keys on the row being updated. Two operators retiring
--- different keys concurrently cannot both remove the last usable key.
+-- other_key_id is a key known to sign. Checked on the row being updated: two
+-- operators retiring different keys at once cannot leave the app without one.
 -- concat skips NULLs: the main key exists while its mode's private half is set.
 UPDATE apps
 SET sealed_public_key = CASE WHEN @key_id::text = 'main' THEN NULL ELSE sealed_public_key END,
@@ -40,13 +40,11 @@ SET sealed_public_key = CASE WHEN @key_id::text = 'main' THEN NULL ELSE sealed_p
     additional_signing_keys = additional_signing_keys - @key_id::text,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
-  AND CASE WHEN @key_id = 'main'
-      THEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
-           AND additional_signing_keys <> '{}'::jsonb
-      ELSE additional_signing_keys ? @key_id AND
-           (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
-            OR additional_signing_keys - @key_id::text <> '{}'::jsonb)
-      END;
+  AND @key_id <> @other_key_id::text
+  AND CASE WHEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+      THEN additional_signing_keys || '{"main": null}'::jsonb
+      ELSE additional_signing_keys
+      END ?& ARRAY[@key_id, @other_key_id];
 
 -- name: UpdateAppNameByID :execresult
 UPDATE apps 
