@@ -235,15 +235,20 @@ func NewDeploymentService(branchService *BranchService, updateService *UpdateSer
 func (s *DeploymentService) ProcessUploadedUpdate(ctx context.Context, params ProcessUpdateParams) (string, error) {
 	// Once started, publishing runs to the end even if the CLI disconnects.
 	ctx = context.WithoutCancel(ctx)
-	err := s.branchService.UpsertBranchAndRuntimeVersion(ctx, params.AppID, params.BranchName, params.RuntimeVersion)
-	if err != nil {
-		log.Printf("[RequestID: %s] Error upserting branch and runtime version: %v", params.RequestID, err)
-		return "", err
-	}
-
+	// Read before the upsert, which would bring a branch deleted during the
+	// upload back, empty.
 	currentUpdate, err := s.updateRepo.GetUpdate(ctx, params.AppID, params.BranchName, params.RuntimeVersion, params.UpdateID)
 	if err != nil {
 		log.Printf("[RequestID: %s] Error getting update: %v", params.RequestID, err)
+		return "", err
+	}
+	if currentUpdate == nil {
+		return "", &repository.ErrResourceNotFound{Resource: "update", Identifier: params.UpdateID}
+	}
+
+	err = s.branchService.UpsertBranchAndRuntimeVersion(ctx, params.AppID, params.BranchName, params.RuntimeVersion)
+	if err != nil {
+		log.Printf("[RequestID: %s] Error upserting branch and runtime version: %v", params.RequestID, err)
 		return "", err
 	}
 
@@ -401,8 +406,8 @@ func (s *DeploymentService) MarkUpdateAsChecked(ctx context.Context, update type
 		}
 		return "", err
 	}
+	ForgetLastUpdate(update.AppId, update.Branch, update.RuntimeVersion, storedMetadata.Platform)
 	cacheKeys := []string{
-		update2.ComputeLastUpdateCacheKey(update.AppId, update.Branch, update.RuntimeVersion, storedMetadata.Platform),
 		branchesCacheKey,
 		channelsCacheKey,
 		runTimeVersionsCacheKey,

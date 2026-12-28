@@ -69,7 +69,7 @@ func registerDashboardAssets(r *mux.Router) {
 			http.Redirect(w, r, target, http.StatusMovedPermanently)
 			return
 		}
-		staticExtensions := []string{".css", ".js", ".svg", ".png", ".json", ".ico"}
+		staticExtensions := []string{".css", ".js", ".svg", ".png", ".json", ".ico", ".woff2"}
 		for _, ext := range staticExtensions {
 			if len(r.URL.Path) > len(ext) && r.URL.Path[len(r.URL.Path)-len(ext):] == ext {
 				filePath := filepath.Join(dashboardPath, r.URL.Path[len("/dashboard/"):])

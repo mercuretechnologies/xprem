@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"xprem/config"
 	"xprem/internal/bucket"
+	"xprem/internal/repository"
 	"xprem/internal/services"
 	"xprem/internal/types"
 	"xprem/internal/validation"
@@ -158,6 +159,11 @@ func (h *UploadHandler) MarkUpdateAsUploadedHandler(w http.ResponseWriter, r *ht
 		if errors.Is(err, services.ErrRolloutSuperseded) {
 			log.Printf("[RequestID: %s] Rollout activation superseded by newer update: %v", requestID, err)
 			http.Error(w, services.ErrRolloutSuperseded.Error(), http.StatusConflict)
+			return
+		}
+		if notFoundErr := (*repository.ErrResourceNotFound)(nil); errors.As(err, &notFoundErr) {
+			log.Printf("[RequestID: %s] Mark-as-uploaded on a missing update: %v", requestID, err)
+			http.Error(w, "This update no longer exists: its branch may have been deleted during the publish. Nothing was published, publish again.", http.StatusNotFound)
 			return
 		}
 		if validation.IsValidationError(err) {

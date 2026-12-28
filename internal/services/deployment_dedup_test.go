@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"xprem/internal/bucket"
+	"xprem/internal/repository"
 	"xprem/internal/types"
 	update2 "xprem/internal/update"
 
@@ -19,11 +20,8 @@ import (
 func newDedupTestHarness(t *testing.T) (*DeploymentService, *rolloutTestHarness) {
 	t.Helper()
 	t.Setenv("STORAGE_MODE", "local")
-	t.Setenv("LOCAL_BUCKET_BASE_PATH", t.TempDir())
 	t.Setenv("BASE_URL", "http://localhost:3000")
 	t.Setenv("JWT_SECRET", "test_jwt_secret")
-	bucket.ResetBucketInstance()
-	t.Cleanup(bucket.ResetBucketInstance)
 
 	h := newRolloutTestHarness(t)
 	b := bucket.GetBucket()
@@ -189,4 +187,28 @@ func TestProcessUploadedUpdate_SaysWhyAnUpdateIsInvalidWhenItsFolderCannotBeDele
 	})
 
 	require.ErrorIs(t, err, ErrInvalidUpdate)
+}
+
+type upsertRecordingBranchRepo struct {
+	fakeBranchRepo
+	upserted []string
+}
+
+func (r *upsertRecordingBranchRepo) UpsertBranchAndRuntimeVersion(_ context.Context, _, branchName, _ string) error {
+	r.upserted = append(r.upserted, branchName)
+	return nil
+}
+
+func TestProcessUploadedUpdate_DoesNotRecreateABranchDeletedDuringTheUpload(t *testing.T) {
+	svc, h := newDedupTestHarness(t)
+	branchRepo := &upsertRecordingBranchRepo{}
+	svc.branchService.branchRepo = branchRepo
+
+	_, err := svc.ProcessUploadedUpdate(context.Background(), ProcessUpdateParams{
+		AppID: h.appId, BranchName: "deleted", RuntimeVersion: "1", UpdateID: "100", Platform: types.PlatformIOS,
+	})
+
+	var notFound *repository.ErrResourceNotFound
+	require.ErrorAs(t, err, &notFound)
+	assert.Empty(t, branchRepo.upserted)
 }

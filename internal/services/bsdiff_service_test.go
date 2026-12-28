@@ -64,11 +64,8 @@ func newPatchJobHarness(t *testing.T) *patchJobHarness {
 	t.Setenv("BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB", "")
 	t.Setenv("BUNDLE_DIFFING_PATCH_MAX_RATIO", "")
 	t.Setenv("STORAGE_MODE", "local")
-	t.Setenv("LOCAL_BUCKET_BASE_PATH", t.TempDir())
 	t.Setenv("BASE_URL", "http://localhost:3000")
 	t.Setenv("JWT_SECRET", "test_jwt_secret")
-	bucket.ResetBucketInstance()
-	t.Cleanup(bucket.ResetBucketInstance)
 
 	h := newRolloutTestHarness(t)
 	patches := &fakePatchRepo{}
