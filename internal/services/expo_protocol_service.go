@@ -35,6 +35,7 @@ type ExpoProtocolService struct {
 	branchRules   []BranchRule
 	blobStore     BlobStore
 	patchStore    PatchStore
+	patchCache    *patchCache
 }
 
 type ManifestRequestParams struct {
@@ -127,6 +128,7 @@ func NewExpoProtocolService(appRepo AppRepository, channelRepo ChannelRepository
 		branchRules:   branchRules,
 		blobStore:     blobStore,
 		patchStore:    patchStore,
+		patchCache:    newPatchCache(patchStore, config.BundleDiffingPatchCacheSize()),
 	}
 }
 
@@ -495,18 +497,12 @@ func (s *ExpoProtocolService) resolveBSDiffAsset(ctx context.Context, params Ass
 		}
 	}
 
-	patch, err := s.patchStore.Get(ctx, params.AppID, branch, target, source)
+	body, err := s.patchCache.Get(ctx, params.AppID, branch, target, source)
 	if err != nil {
 		log.Printf("[RequestID: %s] Error reading patch %s -> %s: %v", params.RequestID, source, target, err)
 		return nil
 	}
-	if patch == nil {
-		return nil
-	}
-	defer patch.Reader.Close()
-	body, err := io.ReadAll(patch.Reader)
-	if err != nil {
-		log.Printf("[RequestID: %s] Error reading patch body %s -> %s: %v", params.RequestID, source, target, err)
+	if body == nil {
 		return nil
 	}
 	headers := assets.ExpoProtocolHeaders()

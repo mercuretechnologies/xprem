@@ -237,7 +237,7 @@ func TestResolveAssetCachesThePatchLookup(t *testing.T) {
 		assertPatchResult(t, result)
 	}
 	assert.Equal(t, 1, patchStore.existsCalls)
-	assert.Equal(t, 3, patchStore.readCalls, "the patch body itself is not cached")
+	assert.Equal(t, 1, patchStore.readCalls)
 	assert.Equal(t, 2, h.updateRepo.uuidLookups(), "current and requested updates are each read once")
 
 	// A missing patch is remembered too: storing it afterwards does not
