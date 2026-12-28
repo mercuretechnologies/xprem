@@ -325,7 +325,8 @@ func InitDependencies(ctx context.Context) (*AppContainer, func()) {
 	if config.IsBundleDiffingCDNRedirect() && !cdn.SupportsPatchRedirect() {
 		log.Fatalf("BUNDLE_DIFFING_CDN_REDIRECT needs a CDN with an edge that can add response headers (CloudFront or CDN_BASE_URL); resolved CDN: %q", cdn.ResolvedType())
 	}
-	expoProtocolService := services.NewExpoProtocolService(appRepo, channelRepo, updateRepo, updateService, services.DefaultBranchRules(), resolvedBucket.BlobStore, resolvedBucket.PatchStore)
+	patchCache := services.NewPatchCache(resolvedBucket.PatchStore, config.BundleDiffingPatchCacheSize())
+	expoProtocolService := services.NewExpoProtocolService(appRepo, channelRepo, updateRepo, updateService, services.DefaultBranchRules(), resolvedBucket.BlobStore, resolvedBucket.PatchStore, patchCache)
 	deploymentService := services.NewDeploymentService(branchService, updateService, updateRepo, resolvedBucket.BlobStore, resolvedBucket.UpdateStore, bsDiffService)
 	deploymentService.SetOnAuditEvent(auditService.Record)
 	if sourcemapStore != nil {

@@ -40,7 +40,7 @@ func (s *slowPatchStore) Get(ctx context.Context, _, _, _, source string) (*type
 	return &types.BucketFile{Reader: io.NopCloser(bytes.NewReader(body))}, nil
 }
 
-func readPatch(t *testing.T, cache *patchCache, source string) []byte {
+func readPatch(t *testing.T, cache *PatchCache, source string) []byte {
 	t.Helper()
 	body, err := cache.Get(context.Background(), "app", "main", "target", source)
 	require.NoError(t, err)
@@ -50,7 +50,7 @@ func readPatch(t *testing.T, cache *patchCache, source string) []byte {
 func TestPatchCacheSharesOneReadThatSurvivesADisconnectedClient(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &slowPatchStore{patchesBySource: map[string][]byte{"a": []byte("patch")}}
-		cache := newPatchCache(store, 100)
+		cache := NewPatchCache(store, 100)
 		firstCtx, disconnectFirst := context.WithCancel(context.Background())
 		firstErr := make(chan error, 1)
 		go func() {
@@ -81,7 +81,7 @@ func TestPatchCacheDropsTheLeastRecentlyUsedPatchFirst(t *testing.T) {
 		store := &slowPatchStore{patchesBySource: map[string][]byte{
 			"a": []byte("aaaa"), "b": []byte("bbbb"), "c": []byte("cccc"), "tooBig": []byte("more than ten bytes"),
 		}}
-		cache := newPatchCache(store, 10)
+		cache := NewPatchCache(store, 10)
 		readPatch(t, cache, "a")
 		readPatch(t, cache, "b")
 		readPatch(t, cache, "a")
@@ -101,7 +101,7 @@ func TestPatchCacheDropsTheLeastRecentlyUsedPatchFirst(t *testing.T) {
 func TestPatchCacheForgetsErrorsAndMissingPatches(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &slowPatchStore{patchesBySource: map[string][]byte{}, readErr: errors.New("bucket down")}
-		cache := newPatchCache(store, 100)
+		cache := NewPatchCache(store, 100)
 		_, err := cache.Get(context.Background(), "app", "main", "target", "a")
 		assert.ErrorIs(t, err, store.readErr)
 

@@ -35,7 +35,7 @@ type ExpoProtocolService struct {
 	branchRules   []BranchRule
 	blobStore     BlobStore
 	patchStore    PatchStore
-	patchCache    *patchCache
+	patchCache    *PatchCache
 }
 
 type ManifestRequestParams struct {
@@ -119,7 +119,7 @@ func (e *ExpoProtocolError) Error() string { return e.Message }
 
 func (e *ExpoAssetError) Error() string { return e.Message }
 
-func NewExpoProtocolService(appRepo AppRepository, channelRepo ChannelRepository, updateRepo UpdateRepository, updateService *UpdateService, branchRules []BranchRule, blobStore BlobStore, patchStore PatchStore) *ExpoProtocolService {
+func NewExpoProtocolService(appRepo AppRepository, channelRepo ChannelRepository, updateRepo UpdateRepository, updateService *UpdateService, branchRules []BranchRule, blobStore BlobStore, patchStore PatchStore, patchCache *PatchCache) *ExpoProtocolService {
 	return &ExpoProtocolService{
 		appRepo:       appRepo,
 		channelRepo:   channelRepo,
@@ -128,7 +128,7 @@ func NewExpoProtocolService(appRepo AppRepository, channelRepo ChannelRepository
 		branchRules:   branchRules,
 		blobStore:     blobStore,
 		patchStore:    patchStore,
-		patchCache:    newPatchCache(patchStore, config.BundleDiffingPatchCacheSize()),
+		patchCache:    patchCache,
 	}
 }
 

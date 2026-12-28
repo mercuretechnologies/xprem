@@ -14,13 +14,13 @@ import (
 
 const patchReadTimeout = time.Minute
 
-// patchCache keeps the most recently served patches in memory, up to
+// PatchCache keeps the most recently served patches in memory, up to
 // maxBytes for all apps together.
 //
 // Nothing invalidates it: an update UUID always names the same bundle, so any
 // patch ever stored for a pair of UUIDs rebuilds the right one, even once its
 // branch is deleted or the patch is computed again.
-type patchCache struct {
+type PatchCache struct {
 	patchStore PatchStore
 	maxBytes   int64
 	reads      singleflight.Group
@@ -36,8 +36,8 @@ type cachedPatch struct {
 	body      []byte
 }
 
-func newPatchCache(patchStore PatchStore, maxBytes int64) *patchCache {
-	return &patchCache{
+func NewPatchCache(patchStore PatchStore, maxBytes int64) *PatchCache {
+	return &PatchCache{
 		patchStore:       patchStore,
 		maxBytes:         maxBytes,
 		mostRecentFirst:  list.New(),
@@ -47,7 +47,7 @@ func newPatchCache(patchStore PatchStore, maxBytes int64) *patchCache {
 
 // Get returns nil, nil when the patch does not exist. The returned bytes are
 // shared between requests and must not be modified.
-func (c *patchCache) Get(ctx context.Context, appId, branch, targetUpdateUUID, sourceUpdateUUID string) ([]byte, error) {
+func (c *PatchCache) Get(ctx context.Context, appId, branch, targetUpdateUUID, sourceUpdateUUID string) ([]byte, error) {
 	objectKey := bucket.BSDiffObjectKey(appId, branch, targetUpdateUUID, sourceUpdateUUID)
 	if body := c.lookup(objectKey); body != nil {
 		return body, nil
@@ -78,7 +78,7 @@ func (c *patchCache) Get(ctx context.Context, appId, branch, targetUpdateUUID, s
 	}
 }
 
-func (c *patchCache) readFromStorage(ctx context.Context, appId, branch, targetUpdateUUID, sourceUpdateUUID string) (body []byte, err error) {
+func (c *PatchCache) readFromStorage(ctx context.Context, appId, branch, targetUpdateUUID, sourceUpdateUUID string) (body []byte, err error) {
 	// The read runs outside the request's goroutine, where a panic would stop
 	// the whole server.
 	defer func() {
@@ -94,7 +94,7 @@ func (c *patchCache) readFromStorage(ctx context.Context, appId, branch, targetU
 	return io.ReadAll(patch.Reader)
 }
 
-func (c *patchCache) lookup(objectKey string) []byte {
+func (c *PatchCache) lookup(objectKey string) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	element, found := c.elementsByObject[objectKey]
@@ -105,7 +105,7 @@ func (c *patchCache) lookup(objectKey string) []byte {
 	return element.Value.(*cachedPatch).body
 }
 
-func (c *patchCache) store(objectKey string, body []byte) {
+func (c *PatchCache) store(objectKey string, body []byte) {
 	size := int64(len(body))
 	if size == 0 || size > c.maxBytes {
 		return
