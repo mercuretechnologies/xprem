@@ -38,11 +38,11 @@ func (s *AppService) generateSigningKey(ctx context.Context, app config.AppConfi
 	if err != nil {
 		return "", err
 	}
-	key, err := keyStore.SealAdditionalKey(app.Id, id, public, private)
+	sealed, err := keyStore.SealKeyPair(app.Id, id, public, private)
 	if err != nil {
 		return "", err
 	}
-	key.CreatedAt = time.Now().UnixMilli()
+	key := config.SigningKey{Keys: sealed, CreatedAt: time.Now().UnixMilli()}
 	if err := s.appRepo.AddSigningKey(ctx, app.Id, id, key); err != nil {
 		return "", err
 	}
@@ -69,9 +69,8 @@ func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, pu
 			"a %s app signs with the one key of its configuration: only database, aws-secrets-manager and gcp-secret-manager apps can add a signing key", app.Keys.Mode)
 	}
 	key := config.SigningKey{
-		PublicSecret:  strings.TrimSpace(publicSecret),
-		PrivateSecret: strings.TrimSpace(privateSecret),
-		CreatedAt:     time.Now().UnixMilli(),
+		Keys:      config.NewKeysConfig(app.Keys.Mode, strings.TrimSpace(publicSecret), strings.TrimSpace(privateSecret)),
+		CreatedAt: time.Now().UnixMilli(),
 	}
 	if err := checkSecretSigningKey(app, key); err != nil {
 		return "", err
@@ -85,35 +84,35 @@ func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, pu
 }
 
 func checkSecretSigningKey(app config.AppConfig, key config.SigningKey) error {
-	public, err := readNewKeySecret(app.Keys.Mode, "publicSecret", key.PublicSecret)
+	publicSecret, privateSecret := key.Keys.Half(true), key.Keys.Half(false)
+	public, err := readNewKeySecret(app.Keys.Mode, "publicSecret", publicSecret)
 	if err != nil {
 		return err
 	}
-	private, err := readNewKeySecret(app.Keys.Mode, "privateSecret", key.PrivateSecret)
+	private, err := readNewKeySecret(app.Keys.Mode, "privateSecret", privateSecret)
 	if err != nil {
 		return err
 	}
 	publicKey, err := crypto.ParseRSAPublicKeyPEM(public)
 	if err != nil {
-		return validation.Errorf("publicSecret", "secret %q is not a PEM-encoded RSA public key", key.PublicSecret)
+		return validation.Errorf("publicSecret", "secret %q is not a PEM-encoded RSA public key", publicSecret)
 	}
 	privateKey, err := crypto.ParseRSAPrivateKeyPEM(private)
 	if err != nil {
-		return validation.Errorf("privateSecret", "secret %q is not a PEM-encoded RSA private key", key.PrivateSecret)
+		return validation.Errorf("privateSecret", "secret %q is not a PEM-encoded RSA private key", privateSecret)
 	}
 	if !privateKey.PublicKey.Equal(publicKey) {
 		return validation.Errorf("publicSecret", "the public key in secret %q does not match the private key in secret %q",
-			key.PublicSecret, key.PrivateSecret)
+			publicSecret, privateSecret)
 	}
 	// A pair can parse and match, and still be one Go refuses to sign with.
 	if _, err := signingCertificate(public, private, app.Name, time.UnixMilli(key.CreatedAt)); err != nil {
-		return validation.Errorf("privateSecret", "the key in secret %q cannot sign: %v", key.PrivateSecret, err)
+		return validation.Errorf("privateSecret", "the key in secret %q cannot sign: %v", privateSecret, err)
 	}
 	for _, id := range SigningKeyIDs(app) {
 		// Compared by the half that signs. A key whose private half cannot be
 		// read signs nothing, and is not compared.
-		_, privateSecret := keyStore.SecretNames(app, id)
-		known, err := keyStore.ReadSecret(app.Keys.Mode, privateSecret)
+		known, err := keyStore.SigningKeyHalf(app, id, false, keyStore.ReadSecret)
 		if err != nil {
 			continue
 		}
@@ -149,21 +148,14 @@ func readNewKeySecret(mode config.KeysMode, field, name string) (string, error) 
 var ErrNoOtherWorkingSigningKey = errors.New("this key was not retired: no other signing key of the app can be read and can sign right now")
 
 func canSign(app config.AppConfig, keyID string) bool {
-	var private string
-	var err error
-	if app.Keys.Mode == config.KeysModeDatabase {
-		// PrivateSigningKey exits when the first read of the master key fails.
-		if secretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretID != "" {
-			if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, secretID); err != nil {
-				return false
-			}
+	// Unsealing exits when the first read of the master key fails.
+	if secretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretID != "" && app.Keys.Mode == config.KeysModeDatabase {
+		if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, secretID); err != nil {
+			return false
 		}
-		private, err = keyStore.PrivateSigningKey(app, keyID)
-	} else {
-		// Not from the memo: the secret may be gone since.
-		_, privateSecret := keyStore.SecretNames(app, keyID)
-		private, err = keyStore.ReadFreshSecret(app.Keys.Mode, privateSecret)
 	}
+	// Not from memory: the secret may be gone since.
+	private, err := keyStore.SigningKeyHalf(app, keyID, false, keyStore.ReadFreshSecret)
 	if err != nil {
 		return false
 	}

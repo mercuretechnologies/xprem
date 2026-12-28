@@ -32,10 +32,8 @@ func TestRefusedFreshReadKeepsTheValueInUse(t *testing.T) {
 func TestRetiringADatabaseKeyDoesNotExitWithoutTheMasterKey(t *testing.T) {
 	signingkeytest.UseAWSSecrets(t)
 	t.Setenv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID", uuid.NewString())
-	app := config.AppConfig{
-		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPrivateKey: "sealed"},
-		AdditionalSigningKeys: config.SigningKeys{"next": {SealedPrivateKey: "sealed"}},
-	}
+	keys := config.KeysConfig{Mode: config.KeysModeDatabase, SealedPrivateKey: "sealed"}
+	app := config.AppConfig{Keys: keys, AdditionalSigningKeys: config.SigningKeys{"next": {Keys: keys}}}
 	err := services.NewAppService(nil).RetireSigningKey(t.Context(), app, config.MainSigningKeyID)
 	require.ErrorIs(t, err, services.ErrNoOtherWorkingSigningKey)
 }

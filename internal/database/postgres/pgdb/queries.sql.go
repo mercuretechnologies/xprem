@@ -24,7 +24,8 @@ WHERE id = $3 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-m
       + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> '')::int < $4::int
   -- Two requests adding the same secrets at once must not both succeed.
   AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
-                  WHERE known.value->>'privateSecret' = $2::jsonb->>'privateSecret')
+                  WHERE known.value->'keys'->>'privateSecretId' = $2::jsonb->'keys'->>'privateSecretId'
+                     OR known.value->'keys'->>'privateSecretVersionName' = $2::jsonb->'keys'->>'privateSecretVersionName')
 `
 
 type AddAppSigningKeyParams struct {

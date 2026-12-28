@@ -8,21 +8,21 @@ import (
 	"os"
 	"sync"
 	"xprem/config"
-	"xprem/internal/crypto"
 	"xprem/internal/providers/aws"
-	"xprem/internal/providers/gcp"
 )
 
 // MainPublicKey returns the PEM public half of the app's main signing key,
 // in every keys mode. It returns "" when the key is not configured or cannot
 // be read, except in aws-secrets-manager mode, where aws.FetchSecret exits.
 func MainPublicKey(app config.AppConfig) string {
-	return readMainKey(app, true)
+	key, _ := SigningKeyHalf(app, config.MainSigningKeyID, true, readMainSecret)
+	return key
 }
 
 // MainPrivateKey is MainPublicKey for the private half.
 func MainPrivateKey(app config.AppConfig) string {
-	return readMainKey(app, false)
+	key, _ := SigningKeyHalf(app, config.MainSigningKeyID, false, readMainSecret)
+	return key
 }
 
 // AppKeyAAD binds a mode=database sealed key blob to the app id it belongs to
@@ -61,49 +61,6 @@ func ReadDBKeysMasterKey() string {
 	}
 	if b64Env := config.GetEnv("DB_KEYS_MASTER_KEY_B64"); b64Env != "" {
 		return decodeB64(b64Env)
-	}
-	return ""
-}
-
-func readMainKey(app config.AppConfig, public bool) string {
-	k := app.Keys
-	switch k.Mode {
-	case config.KeysModeLocal:
-		if public {
-			return readPEMFile(k.PublicPath)
-		}
-		return readPEMFile(k.PrivatePath)
-	case config.KeysModeAWSSM:
-		if public {
-			return aws.FetchSecret(k.PublicSecretId)
-		}
-		return aws.FetchSecret(k.PrivateSecretId)
-	case config.KeysModeEnvironment:
-		if public {
-			return decodeB64(k.PublicB64)
-		}
-		return decodeB64(k.PrivateB64)
-	case config.KeysModeGCPSM:
-		if public {
-			return gcp.FetchSecret(k.PublicSecretVersionName)
-		}
-		return gcp.FetchSecret(k.PrivateSecretVersionName)
-	case config.KeysModeDatabase:
-		aad := AppKeyAAD(app.Id, public)
-		if public {
-			key, err := crypto.UnsealAESGCM(k.SealedPublicKey, []byte(ReadDBKeysMasterKey()), aad)
-			if err != nil {
-				log.Printf("Failed to unseal sealed public key for app %q: %v", app.Id, err)
-				return ""
-			}
-			return string(key)
-		}
-		key, err := crypto.UnsealAESGCM(k.SealedPrivateKey, []byte(ReadDBKeysMasterKey()), aad)
-		if err != nil {
-			log.Printf("Failed to unseal sealed private key for app %q: %v", app.Id, err)
-			return ""
-		}
-		return string(key)
 	}
 	return ""
 }

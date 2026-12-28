@@ -78,7 +78,7 @@ export const KeystoreCard = ({ isLoading, appData, showCertificates }: KeystoreC
                 key={appData.id}
                 appId={appData.id}
                 mode={appData.keys?.mode}
-                secrets={appData.additionalSigningKeys}
+                additionalKeys={appData.additionalSigningKeys}
               />
             )}
           </div>

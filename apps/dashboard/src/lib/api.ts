@@ -107,7 +107,7 @@ export type SigningKeySecrets = { publicSecret: string; privateSecret: string };
 
 export type AppDetails = AppDescriptor & {
   keys: KeysConfig;
-  additionalSigningKeys?: Record<string, SigningKeySecrets>;
+  additionalSigningKeys?: Record<string, { keys: KeysConfig }>;
   gitUrl?: string;
   createdAt?: number;
 };

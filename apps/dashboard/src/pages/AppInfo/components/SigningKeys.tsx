@@ -5,7 +5,7 @@ import { DeleteDialog } from '@/components/ui/delete-dialog';
 import { SecretField, SecretFields } from '@/components/app-creation/keys-mode-selector';
 import { useAppPermission, usePermissions } from '@/ee/lib/PermissionsContext';
 import { useToast } from '@/hooks/use-toast';
-import { api, describeApiError, KeysMode, SigningKeySecrets } from '@/lib/api';
+import { api, describeApiError, KeysConfig, KeysMode, SigningKeySecrets } from '@/lib/api';
 
 const SECRET_FIELDS = {
   'aws-secrets-manager': {
@@ -23,11 +23,11 @@ const SECRET_FIELDS = {
 export function SigningKeys({
   appId,
   mode,
-  secrets,
+  additionalKeys,
 }: {
   appId: string;
   mode: KeysMode;
-  secrets?: Record<string, SigningKeySecrets>;
+  additionalKeys?: Record<string, { keys: KeysConfig }>;
 }) {
   const canRead = useAppPermission('certificate:read', 'admin-only');
   const canManage = useAppPermission('certificate:manage', 'admin-only');
@@ -110,11 +110,13 @@ export function SigningKeys({
           <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <div className="min-w-0 space-y-1">
               <code className="select-all break-all text-xs">{id}</code>
-              {secrets?.[id] && (
+              {additionalKeys?.[id] && (
                 <p className="break-all font-mono text-xs text-muted-foreground">
-                  {secrets[id].publicSecret}
+                  {additionalKeys[id].keys.publicSecretId ??
+                    additionalKeys[id].keys.publicSecretVersionName}
                   <br />
-                  {secrets[id].privateSecret}
+                  {additionalKeys[id].keys.privateSecretId ??
+                    additionalKeys[id].keys.privateSecretVersionName}
                 </p>
               )}
             </div>

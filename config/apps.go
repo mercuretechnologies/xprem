@@ -81,16 +81,45 @@ const MainSigningKeyID = "main"
 // MaxSigningKeys counts the main key.
 const MaxSigningKeys = 20
 
-// An additional signing key. mode=database seals the pair under the deployment
-// master key. The secret manager modes only name the two secrets that hold it.
-// The main key uses KeysConfig.
-type SigningKey struct {
-	SealedPublicKey  string `json:"sealedPublicKey,omitempty"`
-	SealedPrivateKey string `json:"sealedPrivateKey,omitempty"`
+// NewKeysConfig sets the two fields its mode uses.
+func NewKeysConfig(mode KeysMode, public, private string) KeysConfig {
+	k := KeysConfig{Mode: mode}
+	publicHalf, privateHalf := k.halves()
+	*publicHalf, *privateHalf = public, private
+	return k
+}
 
-	PublicSecret  string `json:"publicSecret,omitempty"`
-	PrivateSecret string `json:"privateSecret,omitempty"`
-	CreatedAt     int64  `json:"createdAt,omitempty"`
+// Half returns what the mode holds of one half of the key: a file path, a
+// secret name, or the key itself, base64-encoded or sealed.
+func (k KeysConfig) Half(public bool) string {
+	publicHalf, privateHalf := k.halves()
+	if public {
+		return *publicHalf
+	}
+	return *privateHalf
+}
+
+func (k *KeysConfig) halves() (public, private *string) {
+	switch k.Mode {
+	case KeysModeLocal:
+		return &k.PublicPath, &k.PrivatePath
+	case KeysModeAWSSM:
+		return &k.PublicSecretId, &k.PrivateSecretId
+	case KeysModeEnvironment:
+		return &k.PublicB64, &k.PrivateB64
+	case KeysModeDatabase:
+		return &k.SealedPublicKey, &k.SealedPrivateKey
+	case KeysModeGCPSM:
+		return &k.PublicSecretVersionName, &k.PrivateSecretVersionName
+	}
+	return new(string), new(string)
+}
+
+// A signing key of an app, and the date its certificate starts from. The main
+// key is the Keys of the app, the others are stored in the same form.
+type SigningKey struct {
+	Keys      KeysConfig `json:"keys"`
+	CreatedAt int64      `json:"createdAt"`
 }
 
 type SigningKeys map[string]SigningKey
@@ -111,21 +140,19 @@ type AppConfig struct {
 	CreatedAt             time.Duration `json:"createTime,omitempty"`
 }
 
-func (app AppConfig) HasSigningKey(id string) bool {
+func (app AppConfig) SigningKey(id string) (SigningKey, bool) {
 	if id != MainSigningKeyID {
-		_, ok := app.AdditionalSigningKeys[id]
-		return ok && app.Keys.Mode.SupportsAdditionalSigningKeys()
+		key, ok := app.AdditionalSigningKeys[id]
+		return key, ok
 	}
+	main := SigningKey{Keys: app.Keys, CreatedAt: int64(app.CreatedAt)}
 	// A retired main key leaves its private half empty.
-	switch app.Keys.Mode {
-	case KeysModeDatabase:
-		return app.Keys.SealedPrivateKey != ""
-	case KeysModeAWSSM:
-		return app.Keys.PrivateSecretId != ""
-	case KeysModeGCPSM:
-		return app.Keys.PrivateSecretVersionName != ""
-	}
-	return true
+	return main, !app.Keys.Mode.SupportsAdditionalSigningKeys() || app.Keys.Half(false) != ""
+}
+
+func (app AppConfig) HasSigningKey(id string) bool {
+	_, ok := app.SigningKey(id)
+	return ok
 }
 
 func (mode KeysMode) SupportsAdditionalSigningKeys() bool {

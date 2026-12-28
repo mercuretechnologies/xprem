@@ -26,7 +26,8 @@ WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-sec
       + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> '')::int < @max_keys::int
   -- Two requests adding the same secrets at once must not both succeed.
   AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
-                  WHERE known.value->>'privateSecret' = @key_pair::jsonb->>'privateSecret');
+                  WHERE known.value->'keys'->>'privateSecretId' = @key_pair::jsonb->'keys'->>'privateSecretId'
+                     OR known.value->'keys'->>'privateSecretVersionName' = @key_pair::jsonb->'keys'->>'privateSecretVersionName');
 
 -- name: RetireAppSigningKey :execrows
 -- other_key_id is a key known to sign. Checked on the row being updated: two

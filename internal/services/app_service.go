@@ -93,17 +93,6 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 	}
 	switch keysConfig.Mode {
 	case config.KeysModeDatabase:
-		masterKeyStr := keyStore.ReadDBKeysMasterKey()
-		if masterKeyStr == "" {
-			return "", fmt.Errorf("master key is required for database keys mode")
-		}
-		masterKeyBytes := []byte(masterKeyStr)
-		if masterKeyBytes == nil {
-			return "", fmt.Errorf("invalid base64 configuration for master key")
-		}
-		if len(masterKeyBytes) != 32 {
-			return "", fmt.Errorf("decoded master key must be exactly 32 bytes (got %d)", len(masterKeyBytes))
-		}
 		pubPEM, privPEM, err := crypto.GenerateRSAKeyPair()
 		if err != nil {
 			return "", fmt.Errorf("failed to generate application signing keys: %w", err)
@@ -111,16 +100,11 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 		// Sealed under this app id, which is also the id the row is inserted
 		// with, so the binding is checked at unseal against the row the blob
 		// was actually read from. See keyStore.AppKeyAAD.
-		sealedPublicKey, err := crypto.SealAESGCM([]byte(pubPEM), masterKeyBytes, keyStore.AppKeyAAD(appId.String(), true))
+		sealed, err := keyStore.SealKeyPair(appId.String(), config.MainSigningKeyID, pubPEM, privPEM)
 		if err != nil {
-			return "", fmt.Errorf("failed to seal public key: %w", err)
+			return "", fmt.Errorf("failed to seal the application signing keys: %w", err)
 		}
-		sealedPrivateKey, err := crypto.SealAESGCM([]byte(privPEM), masterKeyBytes, keyStore.AppKeyAAD(appId.String(), false))
-		if err != nil {
-			return "", fmt.Errorf("failed to seal private key: %w", err)
-		}
-		params.SealedPublicKey = &sealedPublicKey
-		params.SealedPrivateKey = &sealedPrivateKey
+		params.SealedPublicKey, params.SealedPrivateKey = &sealed.SealedPublicKey, &sealed.SealedPrivateKey
 
 	case config.KeysModeAWSSM:
 		params.AwsSecretIDPublic = &keysConfig.PublicSecretId
@@ -339,45 +323,21 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 }
 
 // certificateOf builds the certificate from the key pair on each call. Its
-// dates come from the creation of the app for the main key, and of the key for
-// an additional one, so each call gives the same certificate.
+// dates come from the creation of the key, so each call gives the same
+// certificate.
 func certificateOf(app config.AppConfig, keyID string) (string, error) {
-	createdAt := int64(app.CreatedAt)
-	if keyID != config.MainSigningKeyID {
-		createdAt = app.AdditionalSigningKeys[keyID].CreatedAt
-	}
-	public, private, err := keyPairOf(app, keyID)
+	key, _ := app.SigningKey(keyID)
+	// A certificate goes into a build: memory may hold a secret from before
+	// it was corrected.
+	public, err := keyStore.SigningKeyHalf(app, keyID, true, keyStore.ReadFreshSecret)
 	if err != nil {
 		return "", err
 	}
-	return signingCertificate(public, private, app.Name, time.UnixMilli(createdAt))
-}
-
-func keyPairOf(app config.AppConfig, keyID string) (public, private string, err error) {
-	isMain := keyID == config.MainSigningKeyID
-	if app.Keys.Mode == config.KeysModeDatabase {
-		if isMain {
-			return keyStore.MainPublicKey(app), keyStore.MainPrivateKey(app), nil
-		}
-		if public, err = keyStore.AdditionalPublicKey(app, keyID); err != nil {
-			return "", "", err
-		}
-		private, err = keyStore.PrivateSigningKey(app, keyID)
-		return public, private, err
+	private, err := keyStore.SigningKeyHalf(app, keyID, false, keyStore.ReadFreshSecret)
+	if err != nil {
+		return "", err
 	}
-	// Not MainPublicKey: an unreadable aws-secrets-manager key exits there.
-	read := keyStore.ReadSecret
-	if !isMain {
-		// A certificate goes into a build: memory may hold a value from
-		// before the secrets of this key were corrected.
-		read = keyStore.ReadFreshSecret
-	}
-	publicSecret, privateSecret := keyStore.SecretNames(app, keyID)
-	if public, err = read(app.Keys.Mode, publicSecret); err != nil {
-		return "", "", err
-	}
-	private, err = read(app.Keys.Mode, privateSecret)
-	return public, private, err
+	return signingCertificate(public, private, app.Name, time.UnixMilli(key.CreatedAt))
 }
 
 func signingCertificate(publicKey, privateKey, name string, createdAt time.Time) (string, error) {

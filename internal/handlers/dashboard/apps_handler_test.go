@@ -179,9 +179,9 @@ func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
 	require.NoError(t, err)
 	nextPublic, nextPrivate, err := crypto.GenerateRSAKeyPair()
 	require.NoError(t, err)
-	next, err := keyStore.SealAdditionalKey("app-1", "next", nextPublic, nextPrivate)
+	sealedNext, err := keyStore.SealKeyPair("app-1", "next", nextPublic, nextPrivate)
 	require.NoError(t, err)
-	next.CreatedAt = time.Now().UnixMilli()
+	next := config.SigningKey{Keys: sealedNext, CreatedAt: time.Now().UnixMilli()}
 	app := config.AppConfig{
 		Id:                    "app-1",
 		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: sealedPublic, SealedPrivateKey: sealedPrivate},
