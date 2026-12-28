@@ -320,14 +320,6 @@ func (h *AppHandler) AddSigningKeyHandler(w http.ResponseWriter, r *http.Request
 		handlers.RenderError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
-	// certificate:manage covers one app, but the server's cloud identity can
-	// read the secrets of the others.
-	if secrets.PublicSecret != "" || secrets.PrivateSecret != "" {
-		if principal := services.PrincipalFromContext(r.Context()); principal == nil || !principal.IsAdmin {
-			handlers.RenderError(w, http.StatusForbidden, "Only admins can add a signing key by secret name")
-			return
-		}
-	}
 	keyID, err := h.appService.AddSigningKey(r.Context(), *app, secrets.PublicSecret, secrets.PrivateSecret)
 	if err != nil {
 		renderSigningKeyError(w, err)

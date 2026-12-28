@@ -38,10 +38,8 @@ func registerAppRoutes(
 	app.route(http.MethodGet, "/certificate", container.AppHandler.DownloadAppCertificateHandler,
 		NeedsPermission(rbac.PermCertificateRead, rbac.FallbackAdminOnly))
 	app.route(http.MethodGet, "/signing-keys", container.AppHandler.ListSigningKeysHandler, AnyViewer())
-	app.route(http.MethodPost, "/signing-keys", container.AppHandler.AddSigningKeyHandler,
-		NeedsPermission(rbac.PermCertificateManage, rbac.FallbackAdminOnly))
-	app.route(http.MethodDelete, "/signing-keys/{KEY_ID}", container.AppHandler.RetireSigningKeyHandler,
-		NeedsPermission(rbac.PermCertificateManage, rbac.FallbackAdminOnly))
+	app.route(http.MethodPost, "/signing-keys", container.AppHandler.AddSigningKeyHandler, AdminOnly())
+	app.route(http.MethodDelete, "/signing-keys/{KEY_ID}", container.AppHandler.RetireSigningKeyHandler, AdminOnly())
 	// Not a parameter of /certificate: a replica that predates rotation would
 	// ignore it and answer with the main certificate.
 	app.route(http.MethodGet, "/signing-keys/{KEY_ID}/certificate", container.AppHandler.DownloadAppCertificateHandler,

@@ -7,6 +7,7 @@ import (
 	"xprem/ee/apikeyrestrictions"
 	"xprem/ee/rbac"
 	"xprem/internal/handlers"
+	"xprem/internal/middleware"
 	"xprem/internal/services"
 
 	"github.com/gorilla/mux"
@@ -19,6 +20,7 @@ type AppAccess struct {
 	tokenAction apikeyrestrictions.Action
 	perm        rbac.Permission
 	fallback    rbac.Fallback
+	adminOnly   bool
 	// declared distinguishes a real declaration from the zero value.
 	declared bool
 }
@@ -49,6 +51,11 @@ func NeedsPermission(perm rbac.Permission, fallback rbac.Fallback) AppAccess {
 	return AppAccess{declared: true, perm: perm, fallback: fallback}
 }
 
+// AdminOnly allows admin accounts only: no role can grant the route.
+func AdminOnly() AppAccess {
+	return AppAccess{declared: true, perm: rbac.NoPermission, adminOnly: true}
+}
+
 // cliAccessPolicy is the access decision the guard asks for a CLI request.
 type cliAccessPolicy interface {
 	Authorize(ctx context.Context, req apikeyrestrictions.CliRequest) error
@@ -77,6 +84,9 @@ func (g appGroup) guard(access AppAccess) mux.MiddlewareFunc {
 	var permission mux.MiddlewareFunc
 	if access.perm != rbac.NoPermission {
 		permission = rbac.RequirePermission(g.rbacService, access.perm, access.fallback)
+	}
+	if access.adminOnly {
+		permission = middleware.NewAdminMiddleware()
 	}
 
 	return func(next http.Handler) http.Handler {

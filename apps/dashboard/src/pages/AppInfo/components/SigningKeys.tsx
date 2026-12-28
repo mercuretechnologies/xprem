@@ -30,7 +30,6 @@ export function SigningKeys({
   additionalKeys?: Record<string, { keys: KeysConfig }>;
 }) {
   const canRead = useAppPermission('certificate:read', 'admin-only');
-  const canManage = useAppPermission('certificate:manage', 'admin-only');
   const { isAdmin } = usePermissions();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -126,7 +125,7 @@ export function SigningKeys({
                   Download certificate
                 </Button>
               )}
-              {canManage && keys.data.length > 1 && (
+              {isAdmin && keys.data.length > 1 && (
                 <Button variant="ghost" size="sm" onClick={() => setRetiring(id)}>
                   Retire
                 </Button>
@@ -135,7 +134,7 @@ export function SigningKeys({
           </li>
         ))}
       </ul>
-      {canManage && !secretFields && (
+      {isAdmin && !secretFields && (
         <Button size="sm" onClick={() => add.mutate(undefined)} disabled={add.isPending}>
           {add.isPending ? 'Generating…' : 'Generate signing key'}
         </Button>

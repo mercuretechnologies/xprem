@@ -151,3 +151,26 @@ func TestUndeclaredAccessIsRefusedAtBoot(t *testing.T) {
 	group := appGroup{router: mux.NewRouter(), apiKeyAccess: &recordingPolicy{}}
 	group.route(http.MethodGet, "/branches", func(http.ResponseWriter, *http.Request) {}, AppAccess{})
 }
+
+func TestAdminOnlyRouteRefusesAMemberWhoIsNotAdmin(t *testing.T) {
+	router := mux.NewRouter()
+	group := appGroup{router: router.PathPrefix("/apps/{APP_ID}").Subrouter()}
+	group.route(http.MethodPost, "/signing-keys", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}, AdminOnly())
+
+	statusFor := func(principal services.DashboardPrincipal) int {
+		r := httptest.NewRequest(http.MethodPost, "/apps/app-1/signing-keys", nil)
+		r = r.WithContext(services.WithPrincipal(r.Context(), &principal))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	if code := statusFor(services.DashboardPrincipal{UserId: "member-1"}); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for a member, got %d", code)
+	}
+	if code := statusFor(services.DashboardPrincipal{UserId: "admin-1", IsAdmin: true}); code != http.StatusCreated {
+		t.Fatalf("expected 201 for an admin, got %d", code)
+	}
+}

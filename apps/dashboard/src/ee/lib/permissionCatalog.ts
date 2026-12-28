@@ -36,11 +36,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
         label: 'Download the signing certificate',
         description: 'Key material used to verify update signatures.',
       },
-      {
-        value: 'certificate:manage',
-        label: 'Manage signing keys',
-        description: 'Generate and retire signing keys. Only admins add one by secret name.',
-      },
     ],
   },
   {
