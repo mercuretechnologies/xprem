@@ -227,5 +227,12 @@ func Run(t *testing.T, mode config.KeysMode, name func(string) string, set func(
 	require.NoError(t, err)
 	assert.Equal(t, private, signingKey)
 
+	// Readable again: the key a retirement relies on signs at once.
+	set(name("gone-private"), private)
+	repo.app.AdditionalSigningKeys = config.SigningKeys{"gone": repo.app.AdditionalSigningKeys["gone"]}
+	require.NoError(t, service.RetireSigningKey(ctx, repo.app, config.MainSigningKeyID))
+	_, err = keyStore.PrivateSigningKey(repo.app, "gone")
+	assert.NoError(t, err)
+
 	assert.NotContains(t, logs.String(), "-----BEGIN")
 }

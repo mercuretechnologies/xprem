@@ -80,7 +80,7 @@ var secretAccessTimeout = 10 * time.Second
 func FetchSecret(secretName string) string {
 	value, err := ReadSecret(secretName)
 	if errors.Is(err, context.DeadlineExceeded) {
-		// A slow read is not worth exiting for: the next call reads again.
+		// A slow read is not worth exiting for: a later call reads again.
 		return ""
 	}
 	if err != nil {
@@ -97,7 +97,7 @@ func ReadSecret(secretName string) (string, error) {
 // FetchFreshSecret leaves the memo alone: a refused read would forget a value
 // in use, and the next FetchSecret would exit.
 func FetchFreshSecret(secretName string) (string, error) {
-	value, err := readSecret(secretName)
+	value, err := secretCache.Reread(secretName)
 	if err != nil {
 		log.Printf("Failed to read secret %s: %v", secretName, err)
 	}

@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// The pause between two refreshes of a secret after a failed one.
+// The pause between two reads of a secret after a failed one.
 const retryPause = 10 * time.Second
 
 // Cache keeps the last value read of each secret.
@@ -25,8 +25,9 @@ type Cache struct {
 	read       func(name string) (string, error)
 	transient  func(error) bool
 
-	entries sync.Map // name -> *entry
-	flight  singleflight.Group
+	entries  sync.Map // name -> *entry
+	failures sync.Map // name -> failedRead, of the secrets with no known value
+	flight   singleflight.Group
 
 	mu      sync.Mutex
 	reading map[string]*readLock
@@ -36,6 +37,11 @@ type entry struct {
 	value      string
 	refreshAt  time.Time
 	refreshing atomic.Bool
+}
+
+type failedRead struct {
+	err     error
+	retryAt time.Time
 }
 
 // readLock makes the reads of one secret wait for each other. It lasts as long
@@ -52,7 +58,8 @@ func New(ttl time.Duration, read func(name string) (string, error), transient fu
 }
 
 // Get returns the value of a secret. It fails only when no value is known:
-// that read is made by the caller, and is not memoized when it fails.
+// that read is made by the caller, and its failure is answered to every caller
+// until the pause ends.
 func (c *Cache) Get(name string) (string, error) {
 	if known, ok := c.entries.Load(name); ok {
 		e := known.(*entry)
@@ -69,7 +76,14 @@ func (c *Cache) Get(name string) (string, error) {
 		if known, ok := c.entries.Load(name); ok {
 			return known.(*entry).value, nil
 		}
-		return c.settle(name)
+		if last, ok := c.failures.Load(name); ok && time.Now().Before(last.(failedRead).retryAt) {
+			return "", last.(failedRead).err
+		}
+		value, err := c.settle(name)
+		if err != nil {
+			c.failures.Store(name, failedRead{err: err, retryAt: time.Now().Add(c.retryPause)})
+		}
+		return value, err
 	})
 	return value.(string), err
 }
@@ -82,10 +96,22 @@ func (c *Cache) Fresh(name string) (string, error) {
 	return c.settle(name)
 }
 
+// Reread is Fresh for a caller that must leave the known value alone. It only
+// ends the pause that follows a failed read.
+func (c *Cache) Reread(name string) (string, error) {
+	defer c.lockReads(name)()
+	value, err := c.read(name)
+	if err == nil {
+		c.failures.Delete(name)
+	}
+	return value, err
+}
+
 // Clear forgets every secret, so that the next Get of each reads it again. A
 // read already under way is not cancelled, and still stores its value.
 func (c *Cache) Clear() {
 	c.entries.Clear()
+	c.failures.Clear()
 }
 
 // refresh reads again a secret whose value is due, unless another read settled
@@ -128,6 +154,7 @@ func (c *Cache) settle(name string) (string, error) {
 	switch {
 	case err == nil:
 		c.entries.Store(name, &entry{value: value, refreshAt: time.Now().Add(c.ttl)})
+		c.failures.Delete(name)
 	case known == nil:
 		log.Printf("Failed to read secret %s: %v", name, err)
 	case c.transient(err):
