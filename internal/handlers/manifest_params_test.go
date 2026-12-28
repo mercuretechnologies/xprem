@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"xprem/internal/services"
@@ -52,7 +53,7 @@ func TestManifestParamsReadsEveryHeader(t *testing.T) {
 	assert.Equal(t, "device-1", params.ClientID)
 	assert.Equal(t, "11111111-1111-4111-8111-111111111111", params.CurrentUpdateID)
 	assert.Equal(t, "33333333-3333-4333-8333-333333333333", params.EmbeddedUpdateID)
-	assert.Equal(t, "true", params.ExpectSignature)
+	assert.Equal(t, "main", params.SigningKeyID)
 	assert.Equal(t, "boom", params.ExpoFatalError)
 	assert.Equal(t, `"22222222-2222-4222-8222-222222222222"`, params.RecentFailedUpdateIDs)
 }
@@ -91,6 +92,39 @@ func TestManifestParamsLeavesAbsentHeadersEmpty(t *testing.T) {
 	assert.Empty(t, params.CurrentUpdateID)
 	assert.Empty(t, params.ExpoFatalError)
 	assert.Empty(t, params.RecentFailedUpdateIDs)
+	assert.Empty(t, params.SigningKeyID)
+}
+
+func TestManifestSigningKeyNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		header []string
+		want   string
+	}{
+		{[]string{"true"}, "main"},
+		{[]string{"sig"}, "main"},
+		{[]string{`sig, keyid="main", alg="rsa-v1_5-sha256"`}, "main"},
+		{[]string{`sig, example="a, b"`, `keyid="next"`}, "next"},
+		// Not a dictionary, or one with no usable keyid.
+		{[]string{"1"}, "main"},
+		{[]string{"?1"}, "main"},
+		{[]string{"?0"}, "main"},
+		{[]string{"Sig"}, "main"},
+		{[]string{`keyid="broken`}, "main"},
+		{[]string{`sig, keyid=""`}, "main"},
+		{[]string{`sig, keyid`}, "main"},
+		{[]string{`sig, keyid=next`}, "main"},
+		// Too long, on one line or over several.
+		{[]string{`keyid="next", x="` + strings.Repeat("x", maxExpectSignatureLen) + `"`}, "main"},
+		{append([]string{`keyid="next"`}, slices.Repeat([]string{"x"}, maxExpectSignatureLen)...), "main"},
+	} {
+		r := validManifestRequest("/manifest")
+		for _, line := range tc.header {
+			r.Header.Add("expo-expect-signature", line)
+		}
+		params, err := manifestParams(r, "req")
+		require.NoError(t, err, tc.header)
+		assert.Equal(t, tc.want, params.SigningKeyID, tc.header)
+	}
 }
 
 // Platform and runtime version fall back to the query string for clients that

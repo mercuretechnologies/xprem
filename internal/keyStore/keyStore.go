@@ -8,23 +8,21 @@ import (
 	"os"
 	"sync"
 	"xprem/config"
-	"xprem/internal/crypto"
 	"xprem/internal/providers/aws"
-	"xprem/internal/providers/gcp"
 )
 
-// GetPublicExpoKey returns the PEM-encoded Expo public signing key for the
-// given app, resolving it from the app's KeysConfig (local file, AWS or Google
-// Secret Manager, inline b64, or the database). Returns "" on any read failure, callers that need
-// to differentiate "not configured" from "read error" should use
-// ReadExpoKey with the "public" selector.
-func GetPublicExpoKey(app config.AppConfig) string {
-	return readExpoKey(app, true)
+// MainPublicKey returns the PEM public half of the app's main signing key,
+// in every keys mode. It returns "" when the key is not configured or cannot
+// be read.
+func MainPublicKey(app config.AppConfig) string {
+	publicKeyPEM, _ := ReadPublicKey(app, config.MainSigningKeyID, ReadSecret)
+	return publicKeyPEM
 }
 
-// GetPrivateExpoKey mirrors GetPublicExpoKey for the private half.
-func GetPrivateExpoKey(app config.AppConfig) string {
-	return readExpoKey(app, false)
+// MainPrivateKey is MainPublicKey for the private half.
+func MainPrivateKey(app config.AppConfig) string {
+	privateKeyPEM, _ := ReadPrivateKey(app, config.MainSigningKeyID, ReadSecret)
+	return privateKeyPEM
 }
 
 // AppKeyAAD binds a mode=database sealed key blob to the app id it belongs to
@@ -67,56 +65,11 @@ func ReadDBKeysMasterKey() string {
 	return ""
 }
 
-// CheckDBKeysMasterKey fails when the master key is in a secret that AWS
-// Secrets Manager refuses to give.
 func CheckDBKeysMasterKey() error {
 	if secretId := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretId != "" {
 		return aws.CheckSecret(secretId)
 	}
 	return nil
-}
-
-func readExpoKey(app config.AppConfig, public bool) string {
-	k := app.Keys
-	switch k.Mode {
-	case config.KeysModeLocal:
-		if public {
-			return readPEMFile(k.PublicPath)
-		}
-		return readPEMFile(k.PrivatePath)
-	case config.KeysModeAWSSM:
-		if public {
-			return aws.FetchSecret(k.PublicSecretId)
-		}
-		return aws.FetchSecret(k.PrivateSecretId)
-	case config.KeysModeEnvironment:
-		if public {
-			return decodeB64(k.PublicB64)
-		}
-		return decodeB64(k.PrivateB64)
-	case config.KeysModeGCPSM:
-		if public {
-			return gcp.FetchSecret(k.PublicSecretVersionName)
-		}
-		return gcp.FetchSecret(k.PrivateSecretVersionName)
-	case config.KeysModeDatabase:
-		aad := AppKeyAAD(app.Id, public)
-		if public {
-			key, err := crypto.UnsealAESGCM(k.SealedPublicKey, []byte(ReadDBKeysMasterKey()), aad)
-			if err != nil {
-				log.Printf("Failed to unseal sealed public key for app %q: %v", app.Id, err)
-				return ""
-			}
-			return string(key)
-		}
-		key, err := crypto.UnsealAESGCM(k.SealedPrivateKey, []byte(ReadDBKeysMasterKey()), aad)
-		if err != nil {
-			log.Printf("Failed to unseal sealed private key for app %q: %v", app.Id, err)
-			return ""
-		}
-		return string(key)
-	}
-	return ""
 }
 
 // GetPrivateCloudfrontKey is deployment-global (one CDN per server) so it

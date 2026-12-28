@@ -80,6 +80,9 @@ export const AUDIT_ACTION_GROUPS: AuditActionGroup[] = [
       'api_key.restrictions_updated',
       'branch_protection.updated',
       'certificate.downloaded',
+      'signing_key.generated',
+      'signing_key.added',
+      'signing_key.retired',
     ],
   },
   {

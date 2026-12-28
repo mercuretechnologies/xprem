@@ -165,7 +165,7 @@ func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
 	assert.Equal(t, "old", FetchSecret(testSecretName))
 	<-reads
 
-	// The failed refresh neither exits the process nor drops the value.
+	// The failed refresh does not drop the value.
 	failing.Store(true)
 	assert.Equal(t, "old", FetchSecret(testSecretName))
 	<-reads
@@ -175,20 +175,12 @@ func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
 	}
 }
 
-func TestFetchSecretRecoversFromADeniedFirstRead(t *testing.T) {
-	var denied atomic.Bool
-	denied.Store(true)
+func TestFetchSecretReturnsNothingWhenTheFirstReadIsDenied(t *testing.T) {
 	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
-		if denied.Load() {
-			writeSecretsManagerError(w, http.StatusBadRequest, "AccessDeniedException")
-			return
-		}
-		writeSecretString(w, "key")
+		writeSecretsManagerError(w, http.StatusBadRequest, "AccessDeniedException")
 	})
 
 	assert.Empty(t, FetchSecret(testSecretName))
-	denied.Store(false)
-	assert.Equal(t, "key", FetchSecret(testSecretName))
 }
 
 func TestCheckSecretFailsOnARefusalNotOnAnOutage(t *testing.T) {
@@ -200,6 +192,7 @@ func TestCheckSecretFailsOnARefusalNotOnAnOutage(t *testing.T) {
 
 	assert.ErrorContains(t, CheckSecret(testSecretName), testSecretName)
 	status, code = http.StatusInternalServerError, "InternalServiceError"
+	secretCache.Clear()
 	assert.NoError(t, CheckSecret(testSecretName))
 }
 

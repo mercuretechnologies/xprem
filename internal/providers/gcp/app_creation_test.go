@@ -20,7 +20,10 @@ import (
 // App creation reads its two secrets through this package, and only this
 // package can stand a fake Secret Manager in: hence a test of the service here.
 
-type appRepo struct{ inserted int }
+type appRepo struct {
+	services.SigningKeyWriter
+	inserted int
+}
 
 func (r *appRepo) InsertApp(_ context.Context, app repository.InsertAppParameters) (string, error) {
 	r.inserted++

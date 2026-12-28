@@ -9,18 +9,22 @@ import (
 	"xprem/internal/types"
 	update2 "xprem/internal/update"
 	"xprem/internal/version"
+
+	"github.com/google/uuid"
 )
 
 // The read-through caches of the update-delivery hot path: in steady state a
 // manifest or asset poll is answered without a single repository read.
 //
-// The short TTLs below are the freshness bound for operator changes: nothing
-// invalidates these keys. Signatures can live longer: their key embeds the
-// signing key fingerprint and the content hash, so a stale entry can never be
-// served.
+// The short TTLs below bound freshness across replicas with local caches.
+// Signing-key writes also invalidate the app config, see forgetAppConfig.
+// Signatures can live longer: their key embeds the signing key fingerprint and
+// the content hash, so a stale entry can never be served.
 const (
 	signatureCacheTTLSeconds = 3600
 	appConfigCacheTTLSeconds = 10
+	// Past appConfigCacheTTLSeconds this TTL only reclaims storage.
+	appConfigGenerationCacheTTLSeconds = 3600
 	// 5s keeps a channel remap or rollout promote near-instant for devices.
 	channelMappingCacheTTLSeconds = 5
 	// An update's type never changes once published; the TTL only reclaims
@@ -49,8 +53,22 @@ const (
 	lastUpdateEnvelopeCacheTTLSeconds = 60
 )
 
-func appConfigCacheKey(appId string) string {
-	return cache2.Key("app-config", version.Version, appId)
+func appConfigCacheKey(appId string, generation string) string {
+	return cache2.Key("app-config", version.Version, appId, generation)
+}
+
+// Not release-scoped: a signing-key write has to move the readers of every
+// replica, whatever version it runs.
+func appConfigGenerationCacheKey(appId string) string {
+	return cache2.Key("app-config-generation", appId)
+}
+
+// forgetAppConfig moves the app to a new cache key. Deleting the entry is not
+// enough: a refill that read the row before the write committed can store it
+// after the delete, and a retired key would keep signing for a whole TTL.
+func forgetAppConfig(appId string) {
+	ttl := appConfigGenerationCacheTTLSeconds
+	_ = cache2.GetCache().Set(appConfigGenerationCacheKey(appId), uuid.NewString(), &ttl)
 }
 
 func updateTypeCacheKey(update types.Update) string {
@@ -119,7 +137,9 @@ func (s *ExpoProtocolService) cachedAppConfig(ctx context.Context, appId string)
 		return s.appRepo.GetAppByID(ctx, appId)
 	}
 	appCache := cache2.GetCache()
-	if appConfig, ok := cache2.GetJSON[config.AppConfig](appCache, appConfigCacheKey(appId)); ok {
+	// Read before the repository, never after: see forgetAppConfig.
+	cacheKey := appConfigCacheKey(appId, appCache.Get(appConfigGenerationCacheKey(appId)))
+	if appConfig, ok := cache2.GetJSON[config.AppConfig](appCache, cacheKey); ok {
 		return appConfig, nil
 	}
 	appConfig, err := s.appRepo.GetAppByID(ctx, appId)
@@ -130,7 +150,7 @@ func (s *ExpoProtocolService) cachedAppConfig(ctx context.Context, appId string)
 		return appConfig, nil
 	}
 	ttl := appConfigCacheTTLSeconds
-	cache2.SetJSON(appCache, appConfigCacheKey(appId), appConfig, &ttl)
+	cache2.SetJSON(appCache, cacheKey, appConfig, &ttl)
 	return appConfig, nil
 }
 

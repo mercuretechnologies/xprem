@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"xprem/internal/providers/aws"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -40,7 +41,8 @@ func TestCloudfrontStaysSelectedWhileItsSecretIsDenied(t *testing.T) {
 	t.Setenv("AWS_ENDPOINT_URL_SECRETS_MANAGER", manager.URL)
 	t.Setenv("CLOUDFRONT_DOMAIN", "cdn.example.com")
 	t.Setenv("CLOUDFRONT_KEY_PAIR_ID", "KEYPAIR")
-	t.Setenv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID", uuid.NewString())
+	secretName := uuid.NewString()
+	t.Setenv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID", secretName)
 	ResetCDNInstance()
 	t.Cleanup(ResetCDNInstance)
 
@@ -50,6 +52,9 @@ func TestCloudfrontStaysSelectedWhileItsSecretIsDenied(t *testing.T) {
 	assert.Empty(t, url)
 
 	denied.Store(false)
+	// Ends the pause that follows a failed read.
+	_, err = aws.FetchFreshSecret(secretName)
+	require.NoError(t, err)
 	url, err = GetCDN().ComputeRedirectionURLForBlob("app-1", "hash")
 	require.NoError(t, err)
 	assert.Contains(t, url, "https://cdn.example.com/app-1/cas/hash?")

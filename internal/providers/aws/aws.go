@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 	"xprem/config"
@@ -77,18 +78,36 @@ var secretAccessTimeout = 10 * time.Second
 // It returns "" when the secret cannot be read: callers must never use that as
 // a key.
 func FetchSecret(secretName string) string {
-	value, _ := secretCache.Get(secretName)
+	value, _ := ReadSecret(secretName)
 	return value
 }
 
 // CheckSecret fails when Secrets Manager answers that the secret is not
-// readable. An outage is not a failure: the next FetchSecret reads again.
+// readable. An outage is not a failure: a later FetchSecret reads again.
 func CheckSecret(secretName string) error {
-	_, err := secretCache.Get(secretName)
+	_, err := ReadSecret(secretName)
 	if err != nil && !secretReadIsTransient(err) {
 		return fmt.Errorf("secret %s is not readable: %w", secretName, err)
 	}
 	return nil
+}
+
+func ReadSecret(secretName string) (string, error) {
+	return secretCache.Get(secretName)
+}
+
+func ReadSecretWithoutRecordingFailure(secretName string) (string, error) {
+	return secretCache.GetWithoutRecordingFailure(secretName)
+}
+
+// FetchFreshSecret leaves the memo alone: a refused read would forget a value
+// in use.
+func FetchFreshSecret(secretName string) (string, error) {
+	value, err := secretCache.Reread(secretName)
+	if err != nil {
+		log.Printf("Failed to read secret %s: %v", secretName, err)
+	}
+	return value, err
 }
 
 func readSecret(secretName string) (string, error) {

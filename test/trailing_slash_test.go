@@ -66,6 +66,7 @@ func TestSlashlessFormStillMatches(t *testing.T) {
 		{http.MethodPatch, "/api/apps/test-app-id/name"},
 		{http.MethodPatch, "/api/apps/test-app-id/git-url"},
 		{http.MethodGet, "/api/apps/test-app-id/branches"},
+		{http.MethodGet, "/api/apps/test-app-id/signing-keys/main/certificate"},
 	} {
 		recorder := httptest.NewRecorder()
 		req, _ := http.NewRequest(tc.method, tc.path, nil)

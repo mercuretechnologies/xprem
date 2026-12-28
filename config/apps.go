@@ -76,6 +76,65 @@ type KeysConfig struct {
 	PrivateSecretVersionName string `json:"privateSecretVersionName,omitempty"`
 }
 
+const MainSigningKeyID = "main"
+
+// MaxSigningKeys counts the main key.
+const MaxSigningKeys = 20
+
+// PublicKeySource returns what the mode stores for the public key: a file path
+// (local), a secret name (aws-secrets-manager, gcp-secret-manager), the key in
+// base64 (environment) or the sealed key (database).
+func (k KeysConfig) PublicKeySource() string {
+	switch k.Mode {
+	case KeysModeLocal:
+		return k.PublicPath
+	case KeysModeAWSSM:
+		return k.PublicSecretId
+	case KeysModeEnvironment:
+		return k.PublicB64
+	case KeysModeDatabase:
+		return k.SealedPublicKey
+	case KeysModeGCPSM:
+		return k.PublicSecretVersionName
+	}
+	return ""
+}
+
+// PrivateKeySource is PublicKeySource for the private key.
+func (k KeysConfig) PrivateKeySource() string {
+	switch k.Mode {
+	case KeysModeLocal:
+		return k.PrivatePath
+	case KeysModeAWSSM:
+		return k.PrivateSecretId
+	case KeysModeEnvironment:
+		return k.PrivateB64
+	case KeysModeDatabase:
+		return k.SealedPrivateKey
+	case KeysModeGCPSM:
+		return k.PrivateSecretVersionName
+	}
+	return ""
+}
+
+// SecretManagerKeys returns the KeysConfig of a key held in two secrets of AWS
+// Secrets Manager or Google Secret Manager.
+func SecretManagerKeys(mode KeysMode, publicSecretName, privateSecretName string) KeysConfig {
+	if mode == KeysModeGCPSM {
+		return KeysConfig{Mode: mode, PublicSecretVersionName: publicSecretName, PrivateSecretVersionName: privateSecretName}
+	}
+	return KeysConfig{Mode: mode, PublicSecretId: publicSecretName, PrivateSecretId: privateSecretName}
+}
+
+// A signing key of an app, and the date its certificate starts from. The main
+// key is the Keys of the app, the others are stored in the same form.
+type SigningKey struct {
+	Keys      KeysConfig `json:"keys"`
+	CreatedAt int64      `json:"createdAt"`
+}
+
+type SigningKeys map[string]SigningKey
+
 // AppConfig is the resolved configuration for one app. In stateless mode it
 // is built from the flat env vars; in control-plane mode it is hydrated from
 // a database row. Each app has its own identity (id, accessToken) and signing
@@ -83,12 +142,39 @@ type KeysConfig struct {
 // dashboard, it does not participate in request routing, which always goes
 // by Id.
 type AppConfig struct {
-	Id          string        `json:"id"`
-	Name        string        `json:"name,omitempty"`
-	GitURL      string        `json:"gitUrl,omitempty"`
-	AccessToken string        `json:"accessToken,omitempty"`
-	Keys        KeysConfig    `json:"keys"`
-	CreatedAt   time.Duration `json:"createTime,omitempty"`
+	Id                    string        `json:"id"`
+	Name                  string        `json:"name,omitempty"`
+	GitURL                string        `json:"gitUrl,omitempty"`
+	AccessToken           string        `json:"accessToken,omitempty"`
+	Keys                  KeysConfig    `json:"keys"`
+	AdditionalSigningKeys SigningKeys   `json:"additionalSigningKeys,omitempty"`
+	CreatedAt             time.Duration `json:"createTime,omitempty"`
+}
+
+// SigningKey returns the signing key of the app that has this ID. exists is
+// false for an ID the app does not have, and for a main key that was retired.
+func (app AppConfig) SigningKey(id string) (key SigningKey, exists bool) {
+	if id != MainSigningKeyID {
+		key, exists = app.AdditionalSigningKeys[id]
+		return key, exists
+	}
+	mainKey := SigningKey{Keys: app.Keys, CreatedAt: int64(app.CreatedAt)}
+	return mainKey, !app.mainKeyIsRetired()
+}
+
+// Retiring the main key erases it from the app. Only the modes that can hold
+// several keys can retire it.
+func (app AppConfig) mainKeyIsRetired() bool {
+	return app.Keys.Mode.SupportsAdditionalSigningKeys() && app.Keys.PrivateKeySource() == ""
+}
+
+func (app AppConfig) HasSigningKey(id string) bool {
+	_, exists := app.SigningKey(id)
+	return exists
+}
+
+func (mode KeysMode) SupportsAdditionalSigningKeys() bool {
+	return mode == KeysModeDatabase || mode == KeysModeAWSSM || mode == KeysModeGCPSM
 }
 
 // AppDescriptor is the public-safe view of an AppConfig (no token, no keys)
@@ -328,10 +414,10 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 		if hasLocal || hasAWSSM || hasEnv {
 			return fmt.Errorf("%s: mode=gcp-secret-manager must not set local, aws-sm or b64 fields", prefix)
 		}
-		if err := validateGCPSecretVersionName(k.PublicSecretVersionName, prefix+".publicSecretVersionName"); err != nil {
+		if err := ValidateGCPSecretVersionName(k.PublicSecretVersionName, prefix+".publicSecretVersionName"); err != nil {
 			return err
 		}
-		if err := validateGCPSecretVersionName(k.PrivateSecretVersionName, prefix+".privateSecretVersionName"); err != nil {
+		if err := ValidateGCPSecretVersionName(k.PrivateSecretVersionName, prefix+".privateSecretVersionName"); err != nil {
 			return err
 		}
 	default:
@@ -340,9 +426,9 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 	return nil
 }
 
-// validateGCPSecretVersionName fails fast on a bare secret name or a typo,
+// ValidateGCPSecretVersionName fails fast on a bare secret name or a typo,
 // which would otherwise only surface at the first manifest signature.
-func validateGCPSecretVersionName(name, fieldPath string) error {
+func ValidateGCPSecretVersionName(name, fieldPath string) error {
 	if !gcpSecretVersionName.MatchString(name) {
 		return fmt.Errorf("%s %q must be a version resource name (projects/{project}/secrets/{secret}/versions/{version})", fieldPath, name)
 	}
