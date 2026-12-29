@@ -80,6 +80,11 @@ type Blob struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type BlobBackfill struct {
+	AppID       pgtype.UUID        `json:"app_id"`
+	CompletedAt pgtype.Timestamptz `json:"completed_at"`
+}
+
 type Branch struct {
 	ID        int64              `json:"id"`
 	AppID     pgtype.UUID        `json:"app_id"`
@@ -298,6 +303,12 @@ type SsoIdentity struct {
 	LastLoginAt pgtype.Timestamptz `json:"last_login_at"`
 }
 
+type TrackedBlob struct {
+	AppID      pgtype.UUID        `json:"app_id"`
+	Hash       string             `json:"hash"`
+	OrphanedAt pgtype.Timestamptz `json:"orphaned_at"`
+}
+
 type Update struct {
 	ID                int64                     `json:"id"`
 	UpdateUuid        pgtype.UUID               `json:"update_uuid"`
@@ -314,6 +325,13 @@ type Update struct {
 	PublishGroup      pgtype.UUID               `json:"publish_group"`
 	AssetMapping      *types.UpdateAssetMapping `json:"asset_mapping"`
 	SourcemapHash     *string                   `json:"sourcemap_hash"`
+}
+
+type UpdateBlob struct {
+	AppID    pgtype.UUID `json:"app_id"`
+	Hash     string      `json:"hash"`
+	BranchID int64       `json:"branch_id"`
+	UpdateID int64       `json:"update_id"`
 }
 
 type User struct {

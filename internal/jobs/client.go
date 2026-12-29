@@ -30,6 +30,10 @@ const QueueBSDiff = "bsdiff"
 // whole map in memory, so one at a time.
 const QueueSourcemapIndex = "sourcemap-index"
 
+// QueueBlobMaintenance is a queue of its own so that a replica older than the job
+// never fetches it.
+const QueueBlobMaintenance = "blob-maintenance"
+
 type Client struct {
 	pool        *pgxpool.Pool
 	workers     *river.Workers
@@ -73,9 +77,10 @@ func (c *Client) Start(ctx context.Context) error {
 	}
 	riverClient, err := river.NewClient(driver, &river.Config{
 		Queues: map[string]river.QueueConfig{
-			river.QueueDefault:  {MaxWorkers: 10},
-			QueueBSDiff:         {MaxWorkers: 2},
-			QueueSourcemapIndex: {MaxWorkers: 1},
+			river.QueueDefault:   {MaxWorkers: 10},
+			QueueBSDiff:          {MaxWorkers: 2},
+			QueueSourcemapIndex:  {MaxWorkers: 1},
+			QueueBlobMaintenance: {MaxWorkers: 1},
 		},
 		Workers:      c.workers,
 		PeriodicJobs: c.periodic,
