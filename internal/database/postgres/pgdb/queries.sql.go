@@ -258,6 +258,43 @@ func (q *Queries) ConsumeRefreshToken(ctx context.Context, arg ConsumeRefreshTok
 	return i, err
 }
 
+const copyUpdateAssetMapping = `-- name: CopyUpdateAssetMapping :execrows
+WITH branch AS (
+    SELECT id FROM branches
+    WHERE app_id = $3 AND name = $4
+    FOR KEY SHARE
+)
+UPDATE updates target
+SET asset_mapping = source.asset_mapping
+FROM branch
+JOIN updates source ON source.branch_id = branch.id
+WHERE source.id = $1
+  AND target.id = $2
+  AND target.branch_id = branch.id
+`
+
+type CopyUpdateAssetMappingParams struct {
+	SourceID   int64       `json:"source_id"`
+	TargetID   int64       `json:"target_id"`
+	AppID      pgtype.UUID `json:"app_id"`
+	BranchName string      `json:"branch_name"`
+}
+
+// The key share lock makes a delete of the branch, and so of the source, wait
+// until the target names the same blobs.
+func (q *Queries) CopyUpdateAssetMapping(ctx context.Context, arg CopyUpdateAssetMappingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, copyUpdateAssetMapping,
+		arg.SourceID,
+		arg.TargetID,
+		arg.AppID,
+		arg.BranchName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countAuditLogEvents = `-- name: CountAuditLogEvents :one
 SELECT COUNT(*) FROM audit_log_events
 WHERE ($1::TEXT IS NULL OR actor_id = $1)
@@ -521,22 +558,13 @@ func (q *Queries) DeleteAppByID(ctx context.Context, id pgtype.UUID) (pgconn.Com
 	return q.db.Exec(ctx, deleteAppByID, id)
 }
 
-const deleteBranchByName = `-- name: DeleteBranchByName :execresult
-DELETE FROM branches
-WHERE name = $1 AND app_id = $2 AND NOT protected
+const deleteBranchByID = `-- name: DeleteBranchByID :exec
+DELETE FROM branches WHERE id = $1
 `
 
-type DeleteBranchByNameParams struct {
-	Name  string      `json:"name"`
-	AppID pgtype.UUID `json:"app_id"`
-}
-
-// NOT protected: a protected branch cannot be deleted by anyone, admins
-// included, and lifting the protection is the explicit step. The guard runs
-// inside the DELETE itself so a concurrent protect cannot race it; the repository
-// disambiguates the 0-rows result into protected vs not-found.
-func (q *Queries) DeleteBranchByName(ctx context.Context, arg DeleteBranchByNameParams) (pgconn.CommandTag, error) {
-	return q.db.Exec(ctx, deleteBranchByName, arg.Name, arg.AppID)
+func (q *Queries) DeleteBranchByID(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteBranchByID, id)
+	return err
 }
 
 const deleteChannelByName = `-- name: DeleteChannelByName :execresult
@@ -5213,6 +5241,28 @@ func (q *Queries) ListUserAppGrants(ctx context.Context, userID pgtype.UUID) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockBranchForDelete = `-- name: LockBranchForDelete :one
+SELECT id FROM branches
+WHERE name = $1 AND app_id = $2 AND NOT protected
+FOR UPDATE
+`
+
+type LockBranchForDeleteParams struct {
+	Name  string      `json:"name"`
+	AppID pgtype.UUID `json:"app_id"`
+}
+
+// NOT protected: a protected branch cannot be deleted by anyone, admins
+// included, and lifting the protection is the explicit step. The guard runs
+// inside the lock itself so a concurrent protect cannot race it; the repository
+// disambiguates the 0-rows result into protected vs not-found.
+func (q *Queries) LockBranchForDelete(ctx context.Context, arg LockBranchForDeleteParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockBranchForDelete, arg.Name, arg.AppID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const markEnterpriseLicenseValidated = `-- name: MarkEnterpriseLicenseValidated :one

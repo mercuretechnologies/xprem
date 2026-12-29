@@ -130,6 +130,21 @@ func (s *localStore) DeletePrefix(_ context.Context, prefix string) error {
 	return os.RemoveAll(path)
 }
 
+// DeleteMany keeps the directories it empties, unlike Delete: a Put may be about
+// to write in them.
+func (s *localStore) DeleteMany(ctx context.Context, keys []string) map[string]error {
+	return deleteEach(ctx, keys, func(_ context.Context, key string) error {
+		path, err := s.path(key)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	})
+}
+
 func (s *localStore) Copy(ctx context.Context, from, to string) error {
 	source, err := s.path(from)
 	if err != nil {

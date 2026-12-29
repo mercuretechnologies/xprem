@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -12,6 +13,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func testS3Client(url string) *s3.Client {
+	return s3.New(s3.Options{
+		Region:       "us-east-1",
+		BaseEndpoint: awssdk.String(url),
+		UsePathStyle: true,
+		Credentials:  awssdk.AnonymousCredentials{},
+	})
+}
 
 func TestS3DeleteReportsTheKeysTheStoreRefused(t *testing.T) {
 	answers := []string{
@@ -23,15 +33,32 @@ func TestS3DeleteReportsTheKeysTheStoreRefused(t *testing.T) {
 		answers = answers[1:]
 	}))
 	defer server.Close()
-	client := s3.New(s3.Options{
-		Region:       "us-east-1",
-		BaseEndpoint: awssdk.String(server.URL),
-		UsePathStyle: true,
-		Credentials:  awssdk.AnonymousCredentials{},
-	})
+	client := testS3Client(server.URL)
 
-	err := deleteS3Objects(context.Background(), client, "bucket", make([]string, 1001))
+	keys := make([]string, 1001)
+	for i := range keys {
+		keys[i] = strconv.Itoa(i)
+	}
 
-	require.ErrorContains(t, err, "1 of 1001 objects not deleted, first locked: AccessDenied")
+	failures := deleteS3Objects(context.Background(), client, "bucket", keys)
+
+	require.Len(t, failures, 1)
+	assert.ErrorContains(t, failures["locked"], "AccessDenied")
 	assert.Empty(t, answers, "a refused key kept the next batch from being deleted")
+}
+
+func TestS3WithoutRetriesReportsADeleteLeftWithoutAnAnswer(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		if requests == 1 {
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = io.WriteString(w, "<DeleteResult></DeleteResult>")
+	}))
+	defer server.Close()
+
+	failures := deleteS3Objects(context.Background(), testS3Client(server.URL), "bucket", []string{"key"}, withoutS3Retries)
+
+	assert.Error(t, failures["key"])
 }

@@ -2,9 +2,13 @@ package bucket
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"strings"
 	"xprem/internal/objectstore"
 	"xprem/internal/types"
+
+	"github.com/google/uuid"
 )
 
 // BlobStore is the content-addressed store: {appId}/cas/{hash}.
@@ -45,6 +49,25 @@ func (b *BlobStore) Put(ctx context.Context, appId, hash string, body io.Reader)
 		return err
 	}
 	return b.objectStore.Put(ctx, key, body)
+}
+
+func (b *BlobStore) DeleteMany(ctx context.Context, appId string, hashes []string) (map[string]error, error) {
+	if parsed, err := uuid.Parse(appId); err != nil || parsed.String() != appId {
+		return nil, fmt.Errorf("invalid appId: %q is not a canonical UUID", appId)
+	}
+	keys := make([]string, len(hashes))
+	for i, hash := range hashes {
+		key, err := b.key(appId, hash)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = key
+	}
+	failures := make(map[string]error)
+	for key, err := range b.objectStore.DeleteMany(ctx, keys) {
+		failures[strings.TrimPrefix(key, BlobObjectKey(appId, ""))] = err
+	}
+	return failures, nil
 }
 
 // PresignPut never names cas/ on a cloud store: nothing hashes the bytes until

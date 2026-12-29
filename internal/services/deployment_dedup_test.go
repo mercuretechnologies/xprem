@@ -3,8 +3,10 @@ package services
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"xprem/internal/bucket"
 	"xprem/internal/repository"
@@ -66,6 +68,32 @@ func TestRequestUploadURLs_SkipsBlobsAlreadyStored(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{launchAssetPath, "metadata.json", "assets/new"}, requestedFilePaths(resp))
+}
+
+type observedBlobStore struct {
+	fakeBlobStore
+	onLookup func()
+}
+
+func (s observedBlobStore) Exists(ctx context.Context, appId, hash string) (bool, error) {
+	s.onLookup()
+	return s.fakeBlobStore.Exists(ctx, appId, hash)
+}
+
+func TestRequestUploadURLs_StoresTheMappingBeforeLookingForItsBlobs(t *testing.T) {
+	svc, h := newDedupTestHarness(t)
+	var lookups atomic.Int32
+	svc.blobStore = observedBlobStore{onLookup: func() {
+		lookups.Add(1)
+		h.updateRepo.mu.Lock()
+		defer h.updateRepo.mu.Unlock()
+		assert.True(t, slices.ContainsFunc(h.updateRepo.rows, func(row *fakeStoredUpdate) bool { return row.assetMapping != nil }))
+	}}
+
+	_, err := svc.RequestUploadURLs(context.Background(), publishParams(h, hashedUploads("metadata.json", "assets/a")))
+
+	require.NoError(t, err)
+	assert.Positive(t, lookups.Load())
 }
 
 // The cas folder is per app, not per branch or platform: a blob uploaded by an

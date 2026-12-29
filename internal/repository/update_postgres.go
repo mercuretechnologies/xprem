@@ -218,6 +218,9 @@ type ImportUpdateParams struct {
 	UpdateUUID     *string
 	PublishGroup   *string
 	AssetMapping   *types.UpdateAssetMapping
+	// VerifyBlobs runs between the insert and its commit: an error rolls the
+	// insert back.
+	VerifyBlobs func(ctx context.Context) error
 }
 
 // ImportUpdate inserts an already-checked row; false when the row already
@@ -227,20 +230,28 @@ func (s *PostgresUpdateRepository) ImportUpdate(ctx context.Context, params Impo
 	if params.Message != "" {
 		messagePtr = &params.Message
 	}
-	rows, err := s.engine.Queries.ImportUpdate(ctx, pgdb.ImportUpdateParams{
-		ID:           params.UpdateId,
-		AppID:        ToPgUUID(params.AppId),
-		Name:         params.BranchName,
-		Version:      params.RuntimeVersion,
-		UpdateType:   int32(params.UpdateType),
-		Platform:     string(params.Platform),
-		CommitHash:   params.CommitHash,
-		Message:      messagePtr,
-		CheckedAt:    pgtype.Timestamptz{Time: params.CheckedAt, Valid: true},
-		UpdateUuid:   ToPgUUIDPtr(params.UpdateUUID),
-		CreatedAt:    pgtype.Timestamptz{Time: params.CreatedAt, Valid: true},
-		PublishGroup: ToPgUUIDPtr(params.PublishGroup),
-		AssetMapping: params.AssetMapping,
+	var rows int64
+	err := s.engine.WithTx(ctx, func(q *pgdb.Queries) error {
+		var err error
+		rows, err = q.ImportUpdate(ctx, pgdb.ImportUpdateParams{
+			ID:           params.UpdateId,
+			AppID:        ToPgUUID(params.AppId),
+			Name:         params.BranchName,
+			Version:      params.RuntimeVersion,
+			UpdateType:   int32(params.UpdateType),
+			Platform:     string(params.Platform),
+			CommitHash:   params.CommitHash,
+			Message:      messagePtr,
+			CheckedAt:    pgtype.Timestamptz{Time: params.CheckedAt, Valid: true},
+			UpdateUuid:   ToPgUUIDPtr(params.UpdateUUID),
+			CreatedAt:    pgtype.Timestamptz{Time: params.CreatedAt, Valid: true},
+			PublishGroup: ToPgUUIDPtr(params.PublishGroup),
+			AssetMapping: params.AssetMapping,
+		})
+		if err != nil || rows == 0 || params.VerifyBlobs == nil {
+			return err
+		}
+		return params.VerifyBlobs(ctx)
 	})
 	if err != nil {
 		return false, fmt.Errorf("failed to import update into database: %w", err)
@@ -697,6 +708,27 @@ func (s *PostgresUpdateRepository) StoreUpdateAssetMapping(ctx context.Context, 
 		return fmt.Errorf("no rows were updated when storing the asset mapping for update ID %s", update.UpdateId)
 	}
 	return nil
+}
+
+func (s *PostgresUpdateRepository) CopyUpdateAssetMapping(ctx context.Context, source, target types.Update) (bool, error) {
+	sourceId, err := strconv.ParseInt(source.UpdateId, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("failed to parse update ID: %w", err)
+	}
+	targetId, err := strconv.ParseInt(target.UpdateId, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("failed to parse update ID: %w", err)
+	}
+	rows, err := s.engine.Queries.CopyUpdateAssetMapping(ctx, pgdb.CopyUpdateAssetMappingParams{
+		TargetID:   targetId,
+		AppID:      ToPgUUID(source.AppId),
+		BranchName: source.Branch,
+		SourceID:   sourceId,
+	})
+	if err != nil {
+		return false, fmt.Errorf("failed to copy update asset mapping in database: %w", err)
+	}
+	return rows > 0, nil
 }
 
 func (s *PostgresUpdateRepository) StoreUpdateUUIDInMetadata(ctx context.Context, update types.Update, updateUUID string) error {

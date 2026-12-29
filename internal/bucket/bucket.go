@@ -44,6 +44,10 @@ func Open(mode objectstore.Mode, location, keyPrefix string) *Bucket {
 	} else {
 		objectStore = objectstore.WithPrefix(objectstore.Open(mode, location), keyPrefix)
 	}
+	return newBucket(objectStore, localUploads, localRoot)
+}
+
+func newBucket(objectStore objectstore.Store, localUploads bool, localRoot string) *Bucket {
 	return &Bucket{
 		localRoot:     localRoot,
 		ObjectStore:   objectStore,
@@ -72,6 +76,11 @@ func GetBucket() *Bucket {
 
 func ResetBucketInstance() {
 	bucketInstance = nil
+	once = sync.Once{}
+}
+
+func UseObjectStoreForTests(store objectstore.Store) {
+	bucketInstance = newBucket(store, false, "")
 	once = sync.Once{}
 }
 

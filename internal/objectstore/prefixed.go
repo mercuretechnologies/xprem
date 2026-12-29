@@ -43,6 +43,18 @@ func (p *prefixed) DeletePrefix(ctx context.Context, prefix string) error {
 	return p.inner.DeletePrefix(ctx, p.prefix+prefix)
 }
 
+func (p *prefixed) DeleteMany(ctx context.Context, keys []string) map[string]error {
+	prefixedKeys := make([]string, len(keys))
+	for i, key := range keys {
+		prefixedKeys[i] = p.prefix + key
+	}
+	failures := make(map[string]error)
+	for key, err := range p.inner.DeleteMany(ctx, prefixedKeys) {
+		failures[strings.TrimPrefix(key, p.prefix)] = err
+	}
+	return failures
+}
+
 func (p *prefixed) Copy(ctx context.Context, from, to string) error {
 	return p.inner.Copy(ctx, p.prefix+from, p.prefix+to)
 }

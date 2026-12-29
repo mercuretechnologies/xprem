@@ -8,9 +8,13 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"xprem/config"
 	"xprem/internal/types"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // Store is one bucket, container or directory. Keys are slash-separated and
@@ -22,6 +26,10 @@ type Store interface {
 	Put(ctx context.Context, key string, body io.Reader) error
 	Delete(ctx context.Context, key string) error
 	DeletePrefix(ctx context.Context, prefix string) error
+	// DeleteMany returns the keys it could not confirm deleted. The store may
+	// still delete one of them after the call, so it tries only once: a retry
+	// that succeeds would hide a first attempt still under way.
+	DeleteMany(ctx context.Context, keys []string) map[string]error
 	Copy(ctx context.Context, from, to string) error
 	// List returns every key under prefix.
 	List(ctx context.Context, prefix string) ([]string, error)
@@ -30,6 +38,29 @@ type Store interface {
 	ListPrefixes(ctx context.Context, prefix string) ([]string, error)
 	// PresignPut returns a request an uploader can PUT the object with.
 	PresignPut(ctx context.Context, key string) (*UploadRequest, error)
+}
+
+func deleteEach(ctx context.Context, keys []string, deleteKey func(context.Context, string) error) map[string]error {
+	var mu sync.Mutex
+	failures := make(map[string]error)
+	var g errgroup.Group
+	g.SetLimit(runtime.NumCPU())
+	for _, key := range keys {
+		g.Go(func() error {
+			err := ctx.Err()
+			if err == nil {
+				err = deleteKey(ctx, key)
+			}
+			if err != nil {
+				mu.Lock()
+				failures[key] = err
+				mu.Unlock()
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+	return failures
 }
 
 // UploadRequest describes a PUT, including any per-file authorization headers.

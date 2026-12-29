@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"xprem/internal/helpers"
 
 	"github.com/joho/godotenv"
@@ -225,6 +226,9 @@ func LoadConfig() {
 	if _, err := parseBundleDiffingPatchMaxRatio(); err != nil {
 		log.Fatalf("Invalid BUNDLE_DIFFING_PATCH_MAX_RATIO: %v", err)
 	}
+	if _, _, err := BlobCleanupSettings(); err != nil {
+		log.Fatal(err)
+	}
 	if _, err := parseBundleDiffingPatchCacheSize(); err != nil {
 		log.Fatalf("Invalid BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB: %v", err)
 	}
@@ -291,6 +295,24 @@ func BundleDiffingPatchMaxRatio() float64 {
 		ratio, _ = parseRatio(DefaultEnvValues["BUNDLE_DIFFING_PATCH_MAX_RATIO"])
 	}
 	return ratio
+}
+
+const (
+	BlobCleanupOff    = "off"
+	BlobCleanupDryRun = "dry-run"
+	BlobCleanupDelete = "delete"
+)
+
+func BlobCleanupSettings() (mode string, grace time.Duration, err error) {
+	mode = GetEnv("BLOB_CLEANUP")
+	if mode != BlobCleanupOff && mode != BlobCleanupDryRun && mode != BlobCleanupDelete {
+		return "", 0, fmt.Errorf("invalid BLOB_CLEANUP: %q is not off, dry-run or delete", mode)
+	}
+	hours, err := strconv.Atoi(GetEnv("BLOB_CLEANUP_GRACE_HOURS"))
+	if err != nil || hours < 1 || hours > 8760 {
+		return "", 0, fmt.Errorf("invalid BLOB_CLEANUP_GRACE_HOURS: %q is not between 1 and 8760", GetEnv("BLOB_CLEANUP_GRACE_HOURS"))
+	}
+	return mode, time.Duration(hours) * time.Hour, nil
 }
 
 // BundleDiffingPatchCacheSize is how many bytes of patches the server keeps in
@@ -402,6 +424,9 @@ var DefaultEnvValues = map[string]string{
 	"BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB":  "64",
 	"BUNDLE_DIFFING_PATCH_MAX_RATIO":     "0.3",
 	"BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB": "32",
+
+	"BLOB_CLEANUP":             "off",
+	"BLOB_CLEANUP_GRACE_HOURS": "24",
 
 	// Source map uploads: off by default. The maps land in their own store,
 	// which may be the updates one when it is not publicly readable: a map

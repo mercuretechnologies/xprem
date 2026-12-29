@@ -45,7 +45,7 @@ func (f *importFakeUpdateImporter) UpdateExists(context.Context, string, string,
 	return f.exists, nil
 }
 
-func (f *importFakeUpdateImporter) ImportUpdate(_ context.Context, params repository.ImportUpdateParams) (bool, error) {
+func (f *importFakeUpdateImporter) ImportUpdate(ctx context.Context, params repository.ImportUpdateParams) (bool, error) {
 	if f.hook != nil {
 		f.hook()
 	}
@@ -53,6 +53,11 @@ func (f *importFakeUpdateImporter) ImportUpdate(_ context.Context, params reposi
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return false, f.err
+	}
+	if params.VerifyBlobs != nil {
+		if err := params.VerifyBlobs(ctx); err != nil {
+			return false, err
+		}
 	}
 	f.rows = append(f.rows, params)
 	return !f.duplicate, nil
@@ -603,6 +608,32 @@ func TestImportHistoryUpdateCleansUpFolderWhenInsertFails(t *testing.T) {
 	require.ErrorContains(t, err, "insert failed")
 	// The config files were swept with their folder.
 	assert.Empty(t, historyUpdateFiles(t, historyBucket))
+}
+
+func TestImportHistoryUpdateRestoresABlobLostBeforeTheInsert(t *testing.T) {
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockExpoUpdateGroups(t)
+	historyBucket := newHistoryBucket(t)
+	blobPrefix := bucket.BlobObjectKey(importExpoAppID, "")
+	inserts := 0
+	importer := &importFakeUpdateImporter{hook: func() {
+		inserts++
+		if inserts == 1 {
+			require.NoError(t, historyBucket.ObjectStore.DeletePrefix(context.Background(), blobPrefix))
+		}
+	}}
+	service := historyImportService(t, &importFakeBranchRepo{}, importer, historyBucket)
+
+	skipReason, err := service.importHistoryUpdate(context.Background(), importExpoAppID, expoHistoryUpdateFixture(historyIOSPermalink), map[branchRuntime]bool{})
+
+	require.NoError(t, err)
+	require.Empty(t, skipReason)
+	require.Equal(t, 2, inserts)
+	rows := importer.importedRows()
+	require.Len(t, rows, 1)
+	_, stored := historyBlob(t, historyBucket, rows[0].AssetMapping.LaunchAsset.Hash)
+	assert.True(t, stored)
 }
 
 func TestImportHistoryUpdateSkipsWhenInsertReportsDuplicate(t *testing.T) {
