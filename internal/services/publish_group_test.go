@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"xprem/internal/bucket"
 	"xprem/internal/types"
 
 	"github.com/google/uuid"
@@ -124,11 +123,8 @@ func TestRepublishPublishGroup(t *testing.T) {
 // the rollout insert.
 func TestRequestUploadURLsStampsPublishGroup(t *testing.T) {
 	t.Setenv("STORAGE_MODE", "local")
-	t.Setenv("LOCAL_BUCKET_BASE_PATH", t.TempDir())
 	t.Setenv("BASE_URL", "http://localhost:3000")
 	t.Setenv("JWT_SECRET", "test_jwt_secret")
-	bucket.ResetBucketInstance()
-	t.Cleanup(bucket.ResetBucketInstance)
 
 	ctx := context.Background()
 	h := newRolloutTestHarness(t)

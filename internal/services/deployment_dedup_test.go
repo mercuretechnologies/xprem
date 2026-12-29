@@ -19,11 +19,8 @@ import (
 func newDedupTestHarness(t *testing.T) (*DeploymentService, *rolloutTestHarness) {
 	t.Helper()
 	t.Setenv("STORAGE_MODE", "local")
-	t.Setenv("LOCAL_BUCKET_BASE_PATH", t.TempDir())
 	t.Setenv("BASE_URL", "http://localhost:3000")
 	t.Setenv("JWT_SECRET", "test_jwt_secret")
-	bucket.ResetBucketInstance()
-	t.Cleanup(bucket.ResetBucketInstance)
 
 	h := newRolloutTestHarness(t)
 	b := bucket.GetBucket()
