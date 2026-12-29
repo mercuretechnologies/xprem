@@ -35,6 +35,9 @@ storageMode: "s3"
 keysStorageType: "aws-secrets-manager"
 useCloudfrontRedirect: "false"
 useAWSAccessKeys: "false"
+# Entra application that signs with the app keys in Azure Key Vault. Leave false
+# with a workload or managed identity: an empty AZURE_CLIENT_ID would hide it.
+useAzureClientSecret: "false"
 useGenericCDN: "false"
 cacheMode: "redis"
 useDashboard: "false"
@@ -195,7 +198,8 @@ environment:
     required:
       - key: "storageMode"
         is: "gcs"
-  # Also read by gcp-secret-manager app keys, whatever the storage mode.
+  # Also read by app keys in Google Secret Manager or Google Cloud KMS, whatever
+  # the storage mode.
   - name: "GOOGLE_APPLICATION_CREDENTIALS_B64"
     value: ""
     enabled: true
@@ -224,6 +228,21 @@ environment:
       - key: "storageMode"
         is: "azure"
     required: false
+  - name: "AZURE_TENANT_ID"
+    value: ""
+    required:
+      - key: "useAzureClientSecret"
+        is: "true"
+  - name: "AZURE_CLIENT_ID"
+    value: ""
+    required:
+      - key: "useAzureClientSecret"
+        is: "true"
+  - name: "AZURE_CLIENT_SECRET"
+    value: ""
+    required:
+      - key: "useAzureClientSecret"
+        is: "true"
   - name: "AWS_ACCESS_KEY_ID"
     value: ""
     required:

@@ -8,8 +8,8 @@ FROM apps
 ORDER BY created_at ASC;
 
 -- name: InsertApp :one
-INSERT INTO apps (id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, gcp_secret_version_name_public, gcp_secret_version_name_private)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO apps (id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, gcp_secret_version_name_public, gcp_secret_version_name_private, kms_key_address)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING id;
 
 -- name: DeleteAppByID :execresult
@@ -20,14 +20,15 @@ WHERE id = $1;
 UPDATE apps
 SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[@key_id::text], @key_pair::jsonb),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager', 'key-management-service')
   AND @key_id <> 'main' AND NOT (additional_signing_keys ? @key_id)
   AND (SELECT count(*) FROM jsonb_object_keys(additional_signing_keys))
-      + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> '')::int < @max_keys::int
+      + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private, kms_key_address) <> '')::int < @max_keys::int
   -- Two requests adding the same secrets at once must not both succeed.
   AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
                   WHERE known.value->'keys'->>'privateSecretId' = @key_pair::jsonb->'keys'->>'privateSecretId'
-                     OR known.value->'keys'->>'privateSecretVersionName' = @key_pair::jsonb->'keys'->>'privateSecretVersionName');
+                     OR known.value->'keys'->>'privateSecretVersionName' = @key_pair::jsonb->'keys'->>'privateSecretVersionName'
+                     OR known.value->'keys'->>'kmsKeyAddress' = @key_pair::jsonb->'keys'->>'kmsKeyAddress');
 
 -- name: RetireAppSigningKey :execrows
 -- other_key_id is a key known to sign. Checked on the row being updated: two
@@ -40,11 +41,12 @@ SET sealed_public_key = CASE WHEN @key_id::text = 'main' THEN NULL ELSE sealed_p
     aws_secret_id_private = CASE WHEN @key_id = 'main' THEN NULL ELSE aws_secret_id_private END,
     gcp_secret_version_name_public = CASE WHEN @key_id = 'main' THEN NULL ELSE gcp_secret_version_name_public END,
     gcp_secret_version_name_private = CASE WHEN @key_id = 'main' THEN NULL ELSE gcp_secret_version_name_private END,
+    kms_key_address = CASE WHEN @key_id = 'main' THEN NULL ELSE kms_key_address END,
     additional_signing_keys = additional_signing_keys - @key_id::text,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+WHERE id = @app_id AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager', 'key-management-service')
   AND @key_id <> @other_key_id::text
-  AND CASE WHEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+  AND CASE WHEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private, kms_key_address) <> ''
       THEN additional_signing_keys || '{"main": null}'::jsonb
       ELSE additional_signing_keys
       END ?& ARRAY[@key_id, @other_key_id];

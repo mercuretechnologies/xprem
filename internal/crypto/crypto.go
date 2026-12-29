@@ -117,16 +117,19 @@ func GenerateRSAKeyPair() (string, string, error) {
 		Bytes: x509.MarshalPKCS1PrivateKey(privateKey),
 	}
 	privPEM := pem.EncodeToMemory(privBlock)
-	pubASN1, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	pubPEM, err := EncodePublicKeyPEM(&privateKey.PublicKey)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to marshal public key: %w", err)
+		return "", "", err
 	}
-	pubBlock := &pem.Block{
-		Type:  "PUBLIC KEY",
-		Bytes: pubASN1,
+	return pubPEM, string(privPEM), nil
+}
+
+func EncodePublicKeyPEM(publicKey crypto.PublicKey) (string, error) {
+	pubASN1, err := x509.MarshalPKIXPublicKey(publicKey)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal public key: %w", err)
 	}
-	pubPEM := pem.EncodeToMemory(pubBlock)
-	return string(pubPEM), string(privPEM), nil
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubASN1})), nil
 }
 
 // SealAESGCM encrypts plaintext using a 32-byte master key and returns a base64 encoded string.
@@ -190,6 +193,14 @@ func UnsealAESGCM(base64Ciphertext string, masterKey []byte, aad []byte) ([]byte
 // key it was given with.
 var ErrKeyPairMismatch = errors.New("the public key does not match the private key")
 
+// UnsuitableKeyError refuses a key of a key management service that cannot make
+// the signature expo-updates verifies.
+type UnsuitableKeyError struct{ Reason string }
+
+func (e *UnsuitableKeyError) Error() string {
+	return "it must be an RSA key made to sign with RSASSA-PKCS1-v1_5 and SHA-256, but " + e.Reason
+}
+
 func ParseRSAPrivateKeyPEM(privateKeyPEM string) (*rsa.PrivateKey, error) {
 	privBlock, _ := pem.Decode([]byte(privateKeyPEM))
 	if privBlock == nil {
@@ -245,13 +256,13 @@ func GenerateSelfSignedCodeSigningCertificateFromPEM(publicKeyPEM string, privat
 	if !privateKey.PublicKey.Equal(publicKey) {
 		return "", ErrKeyPairMismatch
 	}
-	notAfter := notBefore.AddDate(10, 0, 0)
-	return generateSelfSignedCodeSigningCertificate(publicKey, privateKey, commonName, serialNumber, notBefore, notAfter)
+	return GenerateSelfSignedCodeSigningCertificate(privateKey, commonName, serialNumber, notBefore)
 }
 
 // GenerateSelfSignedCodeSigningCertificate creates a PEM certificate string tailored for Expo OTA code signing.
 // It matches the critical extensions defined in @expo/code-signing-certificates.
-func generateSelfSignedCodeSigningCertificate(publicKey *rsa.PublicKey, privateKey *rsa.PrivateKey, commonName string, serialNumber *big.Int, notBefore time.Time, notAfter time.Time) (string, error) {
+// It fails when the signature of the signer does not verify with its public key.
+func GenerateSelfSignedCodeSigningCertificate(signer crypto.Signer, commonName string, serialNumber *big.Int, notBefore time.Time) (string, error) {
 	// OID 2.5.29.15 = id-ce-keyUsage
 	keyUsageBytes, _ := asn1.Marshal(asn1.BitString{
 		Bytes:     []byte{0x80},
@@ -268,7 +279,7 @@ func generateSelfSignedCodeSigningCertificate(publicKey *rsa.PublicKey, privateK
 			CommonName: commonName,
 		},
 		NotBefore: notBefore,
-		NotAfter:  notAfter,
+		NotAfter:  notBefore.AddDate(10, 0, 0),
 		ExtraExtensions: []pkix.Extension{
 			{
 				Id:       asn1.ObjectIdentifier{2, 5, 29, 15},
@@ -282,7 +293,7 @@ func generateSelfSignedCodeSigningCertificate(publicKey *rsa.PublicKey, privateK
 			},
 		},
 	}
-	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, publicKey, privateKey)
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, signer.Public(), signer)
 	if err != nil {
 		return "", fmt.Errorf("failed to sign and create x509 certificate: %w", err)
 	}

@@ -171,7 +171,8 @@ export const ENV_SECTIONS: EnvSection[] = [
         applies: c => c.storage !== 'gcs',
         required: false,
         value: () => '<base64 service-account.json>',
-        comment: 'Only for apps whose signing keys are in Google Secret Manager.',
+        comment:
+          'Only for apps whose signing keys are in Google Secret Manager or Google Cloud KMS.',
       },
       {
         name: 'AZURE_BLOB_CONTAINER_NAME',

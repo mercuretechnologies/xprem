@@ -32,6 +32,7 @@ type InsertAppParameters struct {
 	AwsSecretIDPrivate          *string
 	GcpSecretVersionNamePublic  *string
 	GcpSecretVersionNamePrivate *string
+	KMSKeyAddress               *string
 }
 
 func (s *PostgresAppRepository) InsertApp(ctx context.Context, app InsertAppParameters) (string, error) {
@@ -48,6 +49,7 @@ func (s *PostgresAppRepository) InsertApp(ctx context.Context, app InsertAppPara
 		AwsSecretIDPrivate:          app.AwsSecretIDPrivate,
 		GcpSecretVersionNamePublic:  app.GcpSecretVersionNamePublic,
 		GcpSecretVersionNamePrivate: app.GcpSecretVersionNamePrivate,
+		KmsKeyAddress:               app.KMSKeyAddress,
 	}
 	insertedAppId, err := s.engine.Queries.InsertApp(ctx, params)
 	if err != nil {
@@ -172,6 +174,7 @@ func (s *PostgresAppRepository) GetAppByID(ctx context.Context, id string) (conf
 			PrivateSecretId:          safeStr(row.AwsSecretIDPrivate),
 			PublicSecretVersionName:  safeStr(row.GcpSecretVersionNamePublic),
 			PrivateSecretVersionName: safeStr(row.GcpSecretVersionNamePrivate),
+			KMSKeyAddress:            safeStr(row.KmsKeyAddress),
 		},
 		CreatedAt:             time.Duration(row.CreatedAt.Time.UnixMilli()),
 		AdditionalSigningKeys: row.AdditionalSigningKeys,

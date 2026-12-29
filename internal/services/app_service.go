@@ -11,6 +11,7 @@ import (
 	"xprem/internal/crypto"
 	"xprem/internal/helpers"
 	"xprem/internal/keyStore"
+	"xprem/internal/kms"
 	"xprem/internal/providers/expo"
 	"xprem/internal/providers/gcp"
 	"xprem/internal/repository"
@@ -63,8 +64,8 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 	}
 	// Apps are only ever created through the control plane, the bucket repository
 	// rejects InsertApp, so creation always happens at runtime, from the
-	// dashboard, which offers database, aws-secrets-manager and
-	// gcp-secret-manager. Neither legacy mode can carry usable key material
+	// dashboard, which offers database, aws-secrets-manager,
+	// gcp-secret-manager and key-management-service. Neither legacy mode can carry usable key material
 	// for a new app: local key paths would have to already exist on every
 	// replica and cannot be provisioned from the UI, and the apps table has no
 	// column for an inline b64 key, so an environment-mode app would persist
@@ -78,8 +79,8 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 	// it seals such keys into mode=database instead.
 	if keysConfig.Mode == config.KeysModeLocal || keysConfig.Mode == config.KeysModeEnvironment {
 		return "", validation.Errorf("keysConfig.mode",
-			"%q is not supported when creating an app: it cannot be provisioned from the dashboard, use %q, %q or %q",
-			keysConfig.Mode, config.KeysModeDatabase, config.KeysModeAWSSM, config.KeysModeGCPSM)
+			"%q is not supported when creating an app: it cannot be provisioned from the dashboard, use %q, %q, %q or %q",
+			keysConfig.Mode, config.KeysModeDatabase, config.KeysModeAWSSM, config.KeysModeGCPSM, config.KeysModeKMS)
 	}
 	if err := config.ValidateKeys(&keysConfig, "keysConfig"); err != nil {
 		// Surface as a validation error so the handler answers 400, not 500.
@@ -132,6 +133,12 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 		}
 		params.GcpSecretVersionNamePublic = &keysConfig.PublicSecretVersionName
 		params.GcpSecretVersionNamePrivate = &keysConfig.PrivateSecretVersionName
+
+	case config.KeysModeKMS:
+		if err := checkKMSKey(config.AppConfig{Name: displayName}, keysConfig.KMSKeyAddress, time.Now()); err != nil {
+			return "", err
+		}
+		params.KMSKeyAddress = &keysConfig.KMSKeyAddress
 
 	default:
 		return "", fmt.Errorf("invalid keys mode %q", keysConfig.Mode)
@@ -213,8 +220,8 @@ func (s *AppService) PresentApp(ctx context.Context, app config.AppConfig) confi
 	app.Keys.PrivateB64 = ""
 	app.Keys.PublicB64 = ""
 	// In database mode an additional key is its sealed key pair, so none goes
-	// out. In the secret manager modes it is only the names of two secrets,
-	// which the dashboard shows.
+	// out. In the other modes it is only the names of two secrets or the
+	// address of a key, which the dashboard shows.
 	if app.Keys.Mode == config.KeysModeDatabase {
 		app.AdditionalSigningKeys = nil
 	}
@@ -298,7 +305,7 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 		keyID = config.MainSigningKeyID
 	}
 	if !app.Keys.Mode.SupportsAdditionalSigningKeys() {
-		return "", validation.Errorf("keys.mode", "certificate download requires database, aws-secrets-manager or gcp-secret-manager keys")
+		return "", validation.Errorf("keys.mode", "certificate download requires database, aws-secrets-manager, gcp-secret-manager or key-management-service keys")
 	}
 	// A stateless app has no creation date to start a certificate from.
 	if app.Keys.Mode == config.KeysModeAWSSM && !config.IsDBMode() {
@@ -328,6 +335,14 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, k
 // certificate.
 func certificateOf(app config.AppConfig, keyID string) (string, error) {
 	signingKey, _ := app.SigningKey(keyID)
+	createdAt := time.UnixMilli(signingKey.CreatedAt)
+	if signingKey.Keys.Mode == config.KeysModeKMS {
+		key, err := kms.ReadKey(signingKey.Keys.KMSKeyAddress)
+		if err != nil {
+			return "", err
+		}
+		return kmsKeyCertificate(key, app.Name, createdAt)
+	}
 	// A certificate goes into a build: memory may hold a secret from before
 	// it was corrected.
 	publicKeyPEM, err := keyStore.ReadPublicKey(app, keyID, keyStore.ReadFreshSecret)
@@ -338,11 +353,28 @@ func certificateOf(app config.AppConfig, keyID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return signingCertificate(publicKeyPEM, privateKeyPEM, app.Name, time.UnixMilli(signingKey.CreatedAt))
+	return signingCertificate(publicKeyPEM, privateKeyPEM, app.Name, createdAt)
 }
 
 func signingCertificate(publicKey, privateKey, name string, createdAt time.Time) (string, error) {
-	hash := sha256.Sum256([]byte(publicKey))
-	serial := new(big.Int).SetBytes(hash[:8])
-	return crypto.GenerateSelfSignedCodeSigningCertificateFromPEM(publicKey, privateKey, name, serial, createdAt.UTC().Add(-time.Hour))
+	return crypto.GenerateSelfSignedCodeSigningCertificateFromPEM(publicKey, privateKey, name, certificateSerial(publicKey), certificateStart(createdAt))
+}
+
+// kmsKeyCertificate asks the service for the signature of the certificate, and
+// fails when it does not verify with the public key.
+func kmsKeyCertificate(key *kms.Key, name string, createdAt time.Time) (string, error) {
+	publicKeyPEM, err := crypto.EncodePublicKeyPEM(key.Public())
+	if err != nil {
+		return "", err
+	}
+	return crypto.GenerateSelfSignedCodeSigningCertificate(key, name, certificateSerial(publicKeyPEM), certificateStart(createdAt))
+}
+
+func certificateSerial(publicKeyPEM string) *big.Int {
+	hash := sha256.Sum256([]byte(publicKeyPEM))
+	return new(big.Int).SetBytes(hash[:8])
+}
+
+func certificateStart(keyCreatedAt time.Time) time.Time {
+	return keyCreatedAt.UTC().Add(-time.Hour)
 }

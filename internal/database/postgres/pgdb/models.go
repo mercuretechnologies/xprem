@@ -48,6 +48,7 @@ type App struct {
 	GcpSecretVersionNamePublic  *string            `json:"gcp_secret_version_name_public"`
 	GcpSecretVersionNamePrivate *string            `json:"gcp_secret_version_name_private"`
 	AdditionalSigningKeys       config.SigningKeys `json:"additional_signing_keys"`
+	KmsKeyAddress               *string            `json:"kms_key_address"`
 }
 
 type AuditExportState struct {

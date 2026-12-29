@@ -26,6 +26,7 @@ import (
 	update2 "xprem/internal/update"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
 )
 
 type ExpoProtocolService struct {
@@ -37,6 +38,9 @@ type ExpoProtocolService struct {
 	blobStore     BlobStore
 	patchStore    PatchStore
 	patchCache    *PatchCache
+	// One signature per content however many devices ask for it at once: a key
+	// management service bills and limits them.
+	signatureFlight singleflight.Group
 }
 
 type ManifestRequestParams struct {
@@ -156,32 +160,35 @@ func (s *ExpoProtocolService) signContentBytes(ctx context.Context, appId string
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch app config for app ID '%s': %w", appId, err)
 	}
-	privateKey, err := keyStore.PrivateSigningKey(appConfig, keyID)
+	signer, err := keyStore.NewContentSigner(appConfig, keyID)
 	if err != nil {
 		return "", err
-	}
-	// The key fingerprint is part of the cache key so a key rotation misses
-	// the cache instead of serving a signature made with the old key.
-	keyFingerprint, err := crypto.CreateHash([]byte(privateKey), "sha256", "hex")
-	if err != nil {
-		return "", fmt.Errorf("error hashing signing key fingerprint: %w", err)
 	}
 	contentHash, err := crypto.CreateHash(contentJSON, "sha256", "hex")
 	if err != nil {
 		return "", fmt.Errorf("error hashing signed content: %w", err)
 	}
-	cacheKey := signatureCacheKey(appId, keyFingerprint, contentHash)
+	// The key fingerprint is part of the cache key so a key rotation misses
+	// the cache instead of serving a signature made with the old key.
+	cacheKey := signatureCacheKey(appId, signer.KeyFingerprint, contentHash)
 	signatureCache := cache2.GetCache()
 	if signedHash := signatureCache.Get(cacheKey); signedHash != "" {
 		return signedHash, nil
 	}
-	signedHash, err := crypto.SignRSASHA256(string(contentJSON), privateKey)
-	if err != nil {
-		return "", fmt.Errorf("error signing content hash: %w", err)
-	}
-	ttl := signatureCacheTTLSeconds
-	_ = signatureCache.Set(cacheKey, signedHash, &ttl)
-	return signedHash, nil
+	signedHash, err, _ := s.signatureFlight.Do(cacheKey, func() (any, error) {
+		// The signature awaited may have been made since the read above.
+		if signedHash := signatureCache.Get(cacheKey); signedHash != "" {
+			return signedHash, nil
+		}
+		signedHash, err := signer.Sign(contentJSON)
+		if err != nil {
+			return "", fmt.Errorf("error signing content hash: %w", err)
+		}
+		ttl := signatureCacheTTLSeconds
+		_ = signatureCache.Set(cacheKey, signedHash, &ttl)
+		return signedHash, nil
+	})
+	return signedHash.(string), err
 }
 
 func writeResponse(w http.ResponseWriter, writer *multipart.Writer, buf *bytes.Buffer, protocolVersion int64, requestID string) {

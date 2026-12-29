@@ -2,9 +2,11 @@ package services
 
 import (
 	"context"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"log"
 	"maps"
 	"regexp"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"xprem/internal/auditlog"
 	"xprem/internal/crypto"
 	"xprem/internal/keyStore"
+	"xprem/internal/kms"
 	"xprem/internal/repository"
 	"xprem/internal/validation"
 
@@ -52,9 +55,13 @@ func (s *AppService) generateSigningKey(ctx context.Context, app config.AppConfi
 	return keyID, nil
 }
 
+func tooManySigningKeys() error {
+	return validation.Errorf("signingKeys", "an app can have at most %d signing keys: retire one first", config.MaxSigningKeys)
+}
+
 func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, publicSecret, privateSecret string) (string, error) {
 	if len(SigningKeyIDs(app)) >= config.MaxSigningKeys {
-		return "", validation.Errorf("signingKeys", "an app can have at most %d signing keys: retire one first", config.MaxSigningKeys)
+		return "", tooManySigningKeys()
 	}
 	switch app.Keys.Mode {
 	case config.KeysModeDatabase:
@@ -77,12 +84,66 @@ func (s *AppService) AddSigningKey(ctx context.Context, app config.AppConfig, pu
 	if err := checkSecretSigningKey(app, key); err != nil {
 		return "", err
 	}
+	return s.storeSigningKey(ctx, app, key)
+}
+
+// AddKMSSigningKey is AddSigningKey for a key-management-service app.
+func (s *AppService) AddKMSSigningKey(ctx context.Context, app config.AppConfig, keyAddress string) (string, error) {
+	if len(SigningKeyIDs(app)) >= config.MaxSigningKeys {
+		return "", tooManySigningKeys()
+	}
+	keyAddress = strings.TrimSpace(keyAddress)
+	createdAt := time.Now()
+	if err := checkKMSKey(app, keyAddress, createdAt); err != nil {
+		return "", err
+	}
+	return s.storeSigningKey(ctx, app, config.SigningKey{
+		Keys:      config.KeysConfig{Mode: config.KeysModeKMS, KMSKeyAddress: keyAddress},
+		CreatedAt: createdAt.UnixMilli(),
+	})
+}
+
+func (s *AppService) storeSigningKey(ctx context.Context, app config.AppConfig, key config.SigningKey) (string, error) {
 	id := uuid.NewString()
 	if err := s.appRepo.AddSigningKey(ctx, app.Id, id, key); err != nil {
 		return "", err
 	}
 	s.signingKeyChanged(ctx, app, id, auditlog.ActionSigningKeyAdded)
 	return id, nil
+}
+
+// checkKMSKey accepts a key the server can read and sign with, and that is not
+// a key of the app yet.
+func checkKMSKey(app config.AppConfig, keyAddress string, createdAt time.Time) error {
+	const field = "kmsKeyAddress"
+	if err := config.ValidateKMSKeyAddress(keyAddress, field); err != nil {
+		return validation.Errorf(field, "%v", err)
+	}
+	key, err := kms.ReadKey(keyAddress)
+	if unsuitable := (*crypto.UnsuitableKeyError)(nil); errors.As(err, &unsuitable) {
+		return validation.Errorf(field, "key %q cannot sign updates: %v", keyAddress, unsuitable)
+	}
+	if err != nil {
+		log.Printf("Refused a signing key: %v", err)
+		return validation.Errorf(field, "key %q could not be read: check that it exists, is enabled, is an RSA signing key, and that the server can access it", keyAddress)
+	}
+	if _, err := kmsKeyCertificate(key, app.Name, createdAt); err != nil {
+		log.Printf("Refused a signing key: %v", err)
+		return validation.Errorf(field, "key %q did not sign: check that it is enabled and that the server is allowed to sign with it", keyAddress)
+	}
+	for _, existingKeyID := range SigningKeyIDs(app) {
+		existingSigningKey, _ := app.SigningKey(existingKeyID)
+		alreadyUsed := existingSigningKey.Keys.KMSKeyAddress == keyAddress
+		if !alreadyUsed {
+			// The same key can have two addresses: imported twice, or replicated.
+			existingKey, err := kms.ReadKey(existingSigningKey.Keys.KMSKeyAddress)
+			alreadyUsed = err == nil && key.Public().(*rsa.PublicKey).Equal(existingKey.Public())
+		}
+		if alreadyUsed {
+			return validation.Errorf(field, "this key is already signing key %q of the app", existingKeyID)
+		}
+	}
+	return nil
 }
 
 func checkSecretSigningKey(app config.AppConfig, key config.SigningKey) error {
