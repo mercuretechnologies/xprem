@@ -32,7 +32,7 @@ var startAWSKMS = sync.OnceValue(func() *AWSKMS {
 	fake := &AWSKMS{keys: map[string]*rsa.PrivateKey{}, refusing: map[string]bool{}, signs: map[string]int{}}
 	server := httptest.NewServer(fake)
 	for name, value := range map[string]string{
-		"AWS_ENDPOINT_URL_KMS": server.URL, "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_MAX_ATTEMPTS": "1",
+		"AWS_ENDPOINT_URL_KMS": server.URL, "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_MAX_ATTEMPTS": "1", "AWS_PROFILE": "",
 	} {
 		os.Setenv(name, value)
 	}

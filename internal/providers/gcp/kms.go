@@ -6,13 +6,18 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"xprem/internal/crypto"
 
 	cloudkms "google.golang.org/api/cloudkms/v1"
 )
 
-var getCloudKMS = sync.OnceValues(func() (*cloudkms.Service, error) {
+var cloudKMS atomic.Pointer[cloudkms.Service]
+
+func getCloudKMS() (*cloudkms.Service, error) {
+	if service := cloudKMS.Load(); service != nil {
+		return service, nil
+	}
 	opts, err := clientOptions()
 	if err != nil {
 		return nil, err
@@ -21,8 +26,9 @@ var getCloudKMS = sync.OnceValues(func() (*cloudkms.Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error initializing Cloud KMS client: %w", err)
 	}
-	return service, nil
-})
+	cloudKMS.CompareAndSwap(nil, service)
+	return cloudKMS.Load(), nil
+}
 
 func ReadKMSPublicKey(ctx context.Context, keyVersionName string) (*rsa.PublicKey, error) {
 	service, err := getCloudKMS()

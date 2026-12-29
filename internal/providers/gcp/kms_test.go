@@ -39,7 +39,8 @@ func TestSignWithCloudKMS(t *testing.T) {
 	defer server.Close()
 	service, err := cloudkms.NewService(t.Context(), option.WithEndpoint(server.URL), option.WithoutAuthentication())
 	require.NoError(t, err)
-	getCloudKMS = func() (*cloudkms.Service, error) { return service, nil }
+	cloudKMS.Store(service)
+	defer cloudKMS.Store(nil)
 
 	publicKey, err := ReadKMSPublicKey(t.Context(), keyVersion)
 	require.NoError(t, err)
@@ -53,4 +54,16 @@ func TestSignWithCloudKMS(t *testing.T) {
 		var unsuitable *crypto.UnsuitableKeyError
 		require.ErrorAs(t, err, &unsuitable, algorithm)
 	}
+}
+
+func TestCloudKMSClientIsRetriedAfterAFailure(t *testing.T) {
+	cloudKMS.Store(nil)
+	defer cloudKMS.Store(nil)
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS_B64", "not base64")
+	_, err := getCloudKMS()
+	require.Error(t, err)
+	credentials := `{"type":"authorized_user","client_id":"id","client_secret":"secret","refresh_token":"token"}`
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS_B64", base64.StdEncoding.EncodeToString([]byte(credentials)))
+	_, err = getCloudKMS()
+	require.NoError(t, err)
 }

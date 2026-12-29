@@ -38,8 +38,8 @@ func newKMSApp(keys config.KeysConfig) config.AppConfig {
 
 func TestKMSOutageStopsOnlyTheRequestsOfItsKey(t *testing.T) {
 	kms := signingkeytest.UseAWSKMS(t)
-	refused, healthy := newKMSApp(kms.NewKey(t)), newKMSApp(kms.NewKey(t))
-	protocol := services.NewExpoProtocolService(&kmsAppRepo{apps: map[string]config.AppConfig{refused.Id: refused, healthy.Id: healthy}},
+	refused, healthy, neverAsked := newKMSApp(kms.NewKey(t)), newKMSApp(kms.NewKey(t)), newKMSApp(kms.NewKey(t))
+	protocol := services.NewExpoProtocolService(&kmsAppRepo{apps: map[string]config.AppConfig{refused.Id: refused, healthy.Id: healthy, neverAsked.Id: neverAsked}},
 		nil, nil, nil, nil, nil, nil, nil)
 	poll := func(app config.AppConfig) int {
 		w := httptest.NewRecorder()
@@ -63,8 +63,10 @@ func TestKMSOutageStopsOnlyTheRequestsOfItsKey(t *testing.T) {
 	for range 5 {
 		assert.Equal(t, http.StatusInternalServerError, poll(refused))
 	}
+	assert.Equal(t, http.StatusOK, poll(neverAsked))
+	assert.Equal(t, 1, kms.Signatures(neverAsked.Keys), "the other keys still sign")
+	assert.Equal(t, http.StatusInternalServerError, poll(refused))
 	assert.Equal(t, 1, kms.Signatures(refused.Keys), "the service gets a pause after a failure")
-	assert.Equal(t, http.StatusOK, poll(healthy))
 
 	// An operator is not held by the pause, and a signature made for them ends it.
 	kms.RefuseToSign(refused.Keys, false)

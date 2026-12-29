@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"xprem/internal/crypto"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -15,13 +15,19 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 )
 
-var getKMSClient = sync.OnceValues(func() (*kms.Client, error) {
+var kmsClient atomic.Pointer[kms.Client]
+
+func getKMSClient() (*kms.Client, error) {
+	if client := kmsClient.Load(); client != nil {
+		return client, nil
+	}
 	cfg, err := awsconfig.LoadDefaultConfig(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("error loading AWS configuration: %w", err)
 	}
-	return kms.NewFromConfig(cfg), nil
-})
+	kmsClient.CompareAndSwap(nil, kms.NewFromConfig(cfg))
+	return kmsClient.Load(), nil
+}
 
 // The key can be in another region than the rest of the server.
 func inRegionOfKey(keyARN string) func(*kms.Options) {

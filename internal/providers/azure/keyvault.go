@@ -18,30 +18,26 @@ import (
 
 // Key Vault refuses the storage account key the blob client uses: it only
 // accepts an Entra identity.
-var getKeyVaultCredential = sync.OnceValues(func() (azcore.TokenCredential, error) {
+var newKeyVaultCredential = func() (azcore.TokenCredential, error) {
 	return azidentity.NewDefaultAzureCredential(nil)
-})
+}
 
 var keyVaultClientOptions *azkeys.ClientOptions
 
 // Kept because a client asks its vault how to authenticate before its first
-// call.
+// call, and only once a call succeeded: a credential created while its
+// certificate file is missing never works.
 var keyVaultClients sync.Map // vault URL -> *azkeys.Client
 
 func getKeyVaultClient(vaultURL string) (*azkeys.Client, error) {
 	if client, known := keyVaultClients.Load(vaultURL); known {
 		return client.(*azkeys.Client), nil
 	}
-	credential, err := getKeyVaultCredential()
+	credential, err := newKeyVaultCredential()
 	if err != nil {
 		return nil, fmt.Errorf("error loading the Azure credentials: %w", err)
 	}
-	newClient, err := azkeys.NewClient(vaultURL, credential, keyVaultClientOptions)
-	if err != nil {
-		return nil, err
-	}
-	client, _ := keyVaultClients.LoadOrStore(vaultURL, newClient)
-	return client.(*azkeys.Client), nil
+	return azkeys.NewClient(vaultURL, credential, keyVaultClientOptions)
 }
 
 // A key identifier is https://{vault}.vault.azure.net/keys/{name}/{version}.
@@ -61,6 +57,7 @@ func ReadKeyVaultPublicKey(ctx context.Context, keyIdentifier string) (*rsa.Publ
 	if err != nil {
 		return nil, err
 	}
+	keyVaultClients.Store(vaultURL, client)
 	if answer.Key == nil || answer.Key.Kty == nil {
 		return nil, fmt.Errorf("key %s has no public key", keyIdentifier)
 	}
@@ -90,5 +87,6 @@ func SignWithKeyVault(ctx context.Context, keyIdentifier string, sha256Digest []
 	if err != nil {
 		return nil, err
 	}
+	keyVaultClients.Store(vaultURL, client)
 	return answer.Result, nil
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -33,10 +34,10 @@ func (v fakeVault) Do(request *http.Request) (*http.Response, error) {
 	return response, nil
 }
 
-type fakeEntraIdentity struct{}
+type fakeEntraIdentity struct{ err error }
 
-func (fakeEntraIdentity) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
-	return azcore.AccessToken{Token: "entra-token", ExpiresOn: time.Now().Add(time.Hour)}, nil
+func (identity fakeEntraIdentity) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	return azcore.AccessToken{Token: "entra-token", ExpiresOn: time.Now().Add(time.Hour)}, identity.err
 }
 
 func TestSignWithKeyVault(t *testing.T) {
@@ -73,10 +74,15 @@ func TestSignWithKeyVault(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}
-	getKeyVaultCredential = func() (azcore.TokenCredential, error) { return fakeEntraIdentity{}, nil }
+	keyVaultClients.Clear()
+	identity := fakeEntraIdentity{err: errors.New("certificate file not found")}
+	newKeyVaultCredential = func() (azcore.TokenCredential, error) { return identity, nil }
 	keyVaultClientOptions = &azkeys.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: fakeVault{vault}}}
 
 	digest := sha256.Sum256([]byte("manifest"))
+	_, err = SignWithKeyVault(t.Context(), keyIdentifier, digest[:])
+	require.ErrorIs(t, err, identity.err)
+	identity.err = nil
 	signature, err := SignWithKeyVault(t.Context(), keyIdentifier, digest[:])
 	require.NoError(t, err)
 	publicKey, err := ReadKeyVaultPublicKey(t.Context(), keyIdentifier)

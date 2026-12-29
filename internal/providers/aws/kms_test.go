@@ -16,6 +16,9 @@ func TestReadKMSPublicKeyRefusesAKeyThatDoesNotSign(t *testing.T) {
 		_, _ = w.Write([]byte(`{"KeySpec":"RSA_2048","KeyUsage":"ENCRYPT_DECRYPT","EncryptionAlgorithms":["RSAES_OAEP_SHA_256"]}`))
 	}))
 	defer server.Close()
+	kmsClient.Store(nil)
+	defer kmsClient.Store(nil)
+	t.Setenv("AWS_PROFILE", "")
 	t.Setenv("AWS_ENDPOINT_URL_KMS", server.URL)
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
@@ -24,4 +27,15 @@ func TestReadKMSPublicKeyRefusesAKeyThatDoesNotSign(t *testing.T) {
 	var unsuitable *crypto.UnsuitableKeyError
 	require.ErrorAs(t, err, &unsuitable)
 	require.Contains(t, unsuitable.Reason, "ENCRYPT_DECRYPT")
+}
+
+func TestKMSClientIsRetriedAfterAFailure(t *testing.T) {
+	kmsClient.Store(nil)
+	defer kmsClient.Store(nil)
+	t.Setenv("AWS_PROFILE", "not-configured-yet")
+	_, err := getKMSClient()
+	require.Error(t, err)
+	t.Setenv("AWS_PROFILE", "")
+	_, err = getKMSClient()
+	require.NoError(t, err)
 }
