@@ -151,13 +151,17 @@ SELECT id FROM branches
 WHERE name = $1 AND app_id = $2
 LIMIT 1;
 
--- name: DeleteBranchByName :execresult
+-- name: LockBranchForDelete :one
 -- NOT protected: a protected branch cannot be deleted by anyone, admins
 -- included, and lifting the protection is the explicit step. The guard runs
--- inside the DELETE itself so a concurrent protect cannot race it; the repository
+-- inside the lock itself so a concurrent protect cannot race it; the repository
 -- disambiguates the 0-rows result into protected vs not-found.
-DELETE FROM branches
-WHERE name = $1 AND app_id = $2 AND NOT protected;
+SELECT id FROM branches
+WHERE name = $1 AND app_id = $2 AND NOT protected
+FOR UPDATE;
+
+-- name: DeleteBranchByID :exec
+DELETE FROM branches WHERE id = $1;
 
 -- name: GetBranchesByAppID :many
 WITH latest_runtime AS (

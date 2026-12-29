@@ -17,6 +17,7 @@ import (
 	"xprem/ee/sso"
 	"xprem/ee/symbolication"
 	"xprem/ee/telemetry"
+	"xprem/internal/blobmaintenance"
 	"xprem/internal/bucket"
 	"xprem/internal/cache"
 	"xprem/internal/cdn"
@@ -184,6 +185,9 @@ func InitDependencies(ctx context.Context) (*AppContainer, func()) {
 		if err != nil {
 			log.Fatalf("Job system initialization failed: %v", err)
 		}
+		blobMaintainer := blobmaintenance.NewMaintainer(dbEngine)
+		blobmaintenance.RegisterWorker(jobsClient.Workers(), blobMaintainer)
+		jobsClient.AddPeriodic(blobMaintainer.PeriodicJob())
 		rolloutRepo = repository.NewPostgresRolloutRepository(dbEngine)
 		bundlePatchRepo = repository.NewPostgresBundlePatchRepository(dbEngine)
 		sourcemapIndexRepo = symbolication.NewPostgresIndexRepository(dbEngine)

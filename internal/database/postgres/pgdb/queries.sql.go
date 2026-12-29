@@ -521,22 +521,13 @@ func (q *Queries) DeleteAppByID(ctx context.Context, id pgtype.UUID) (pgconn.Com
 	return q.db.Exec(ctx, deleteAppByID, id)
 }
 
-const deleteBranchByName = `-- name: DeleteBranchByName :execresult
-DELETE FROM branches
-WHERE name = $1 AND app_id = $2 AND NOT protected
+const deleteBranchByID = `-- name: DeleteBranchByID :exec
+DELETE FROM branches WHERE id = $1
 `
 
-type DeleteBranchByNameParams struct {
-	Name  string      `json:"name"`
-	AppID pgtype.UUID `json:"app_id"`
-}
-
-// NOT protected: a protected branch cannot be deleted by anyone, admins
-// included, and lifting the protection is the explicit step. The guard runs
-// inside the DELETE itself so a concurrent protect cannot race it; the repository
-// disambiguates the 0-rows result into protected vs not-found.
-func (q *Queries) DeleteBranchByName(ctx context.Context, arg DeleteBranchByNameParams) (pgconn.CommandTag, error) {
-	return q.db.Exec(ctx, deleteBranchByName, arg.Name, arg.AppID)
+func (q *Queries) DeleteBranchByID(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteBranchByID, id)
+	return err
 }
 
 const deleteChannelByName = `-- name: DeleteChannelByName :execresult
@@ -5213,6 +5204,28 @@ func (q *Queries) ListUserAppGrants(ctx context.Context, userID pgtype.UUID) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockBranchForDelete = `-- name: LockBranchForDelete :one
+SELECT id FROM branches
+WHERE name = $1 AND app_id = $2 AND NOT protected
+FOR UPDATE
+`
+
+type LockBranchForDeleteParams struct {
+	Name  string      `json:"name"`
+	AppID pgtype.UUID `json:"app_id"`
+}
+
+// NOT protected: a protected branch cannot be deleted by anyone, admins
+// included, and lifting the protection is the explicit step. The guard runs
+// inside the lock itself so a concurrent protect cannot race it; the repository
+// disambiguates the 0-rows result into protected vs not-found.
+func (q *Queries) LockBranchForDelete(ctx context.Context, arg LockBranchForDeleteParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockBranchForDelete, arg.Name, arg.AppID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const markEnterpriseLicenseValidated = `-- name: MarkEnterpriseLicenseValidated :one

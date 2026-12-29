@@ -50,15 +50,26 @@ func (s *PostgresBranchRepository) GetUpdateRefsByBranchName(ctx context.Context
 
 func (s *PostgresBranchRepository) DeleteBranchByName(ctx context.Context, appId string, branchName string) error {
 	pgAppID := ToPgUUID(appId)
-	commandTag, err := s.engine.Queries.DeleteBranchByName(ctx, pgdb.DeleteBranchByNameParams{
-		Name:  branchName,
-		AppID: pgAppID,
+	err := s.engine.WithTx(ctx, func(q *pgdb.Queries) error {
+		branchID, err := q.LockBranchForDelete(ctx, pgdb.LockBranchForDeleteParams{Name: branchName, AppID: pgAppID})
+		if err != nil {
+			return err
+		}
+		// With its updates locked, no publish or republish of the branch can
+		// add a blob reference behind the marking.
+		if err := q.LockBranchUpdates(ctx, branchID); err != nil {
+			return err
+		}
+		if err := q.LockBranchBlobs(ctx, pgdb.LockBranchBlobsParams{AppID: pgAppID, BranchID: branchID}); err != nil {
+			return err
+		}
+		if err := q.OrphanBranchBlobs(ctx, pgdb.OrphanBranchBlobsParams{AppID: pgAppID, BranchID: branchID}); err != nil {
+			return err
+		}
+		return q.DeleteBranchByID(ctx, branchID)
 	})
-	if err != nil {
-		return err
-	}
-	if commandTag.RowsAffected() == 0 {
-		// The DELETE refuses protected branches inside the statement, so a miss is
+	if database.IsNoRows(err) {
+		// The lock refuses protected branches inside the statement, so a miss is
 		// either that refusal or a missing branch; the follow-up read picks the right error.
 		protected, protErr := s.engine.Queries.IsBranchProtected(ctx, pgdb.IsBranchProtectedParams{
 			AppID: pgAppID,
@@ -75,7 +86,7 @@ func (s *PostgresBranchRepository) DeleteBranchByName(ctx context.Context, appId
 		}
 		return &ErrResourceNotFound{Resource: "branch", Identifier: fmt.Sprintf("name: %s, appId: %s", branchName, appId)}
 	}
-	return nil
+	return err
 }
 
 func (s *PostgresBranchRepository) GetSurfableBranches(ctx context.Context, appId string, runtimeVersion string, platform types.Platform) ([]types.SurfableBranch, error) {
