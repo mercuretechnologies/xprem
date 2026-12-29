@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"xprem/internal/bucket"
+	"xprem/internal/repository"
 	"xprem/internal/types"
 	update2 "xprem/internal/update"
 
@@ -189,4 +190,54 @@ func TestProcessUploadedUpdate_SaysWhyAnUpdateIsInvalidWhenItsFolderCannotBeDele
 	})
 
 	require.ErrorIs(t, err, ErrInvalidUpdate)
+}
+
+type upsertRecordingBranchRepo struct {
+	fakeBranchRepo
+	upserted []string
+}
+
+func (r *upsertRecordingBranchRepo) UpsertBranchAndRuntimeVersion(_ context.Context, _, branchName, _ string) error {
+	r.upserted = append(r.upserted, branchName)
+	return nil
+}
+
+func TestProcessUploadedUpdate_DoesNotRecreateABranchDeletedDuringTheUpload(t *testing.T) {
+	svc, h := newDedupTestHarness(t)
+	branchRepo := &upsertRecordingBranchRepo{}
+	svc.branchService.branchRepo = branchRepo
+
+	_, err := svc.ProcessUploadedUpdate(context.Background(), ProcessUpdateParams{
+		AppID: h.appId, BranchName: "deleted", RuntimeVersion: "1", UpdateID: "100", Platform: types.PlatformIOS,
+	})
+
+	var notFound *repository.ErrResourceNotFound
+	require.ErrorAs(t, err, &notFound)
+	assert.Empty(t, branchRepo.upserted)
+}
+
+type branchDeletedDuringAcceptUpdateStore struct {
+	*bucket.UpdateStore
+	updateRepo *fakeUpdateRepo
+}
+
+func (s branchDeletedDuringAcceptUpdateStore) AcceptUploads(context.Context, types.Update) error {
+	s.updateRepo.mu.Lock()
+	defer s.updateRepo.mu.Unlock()
+	s.updateRepo.rows = nil
+	return errors.New("NoSuchKey")
+}
+
+func TestProcessUploadedUpdate_ReportsTheUpdateMissingWhenItsBranchIsDeletedMeanwhile(t *testing.T) {
+	svc, h := newDedupTestHarness(t)
+	svc.updateStore = branchDeletedDuringAcceptUpdateStore{bucket.GetBucket().UpdateStore, h.updateRepo}
+	resp, err := svc.RequestUploadURLs(context.Background(), publishParams(h, publishFiles(launchAssetPath)))
+	require.NoError(t, err)
+
+	_, err = svc.ProcessUploadedUpdate(context.Background(), ProcessUpdateParams{
+		AppID: h.appId, BranchName: "main", RuntimeVersion: "1", UpdateID: strconv.FormatInt(resp.UpdateID, 10), Platform: types.PlatformIOS,
+	})
+
+	var notFound *repository.ErrResourceNotFound
+	require.ErrorAs(t, err, &notFound)
 }
