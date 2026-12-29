@@ -416,6 +416,22 @@ WHERE updates.id = $1 AND branch_id = (
       AND name = $4
 );
 
+-- name: CopyUpdateAssetMapping :execrows
+-- The key share lock makes a delete of the branch, and so of the source, wait
+-- until the target names the same blobs.
+WITH branch AS (
+    SELECT id FROM branches
+    WHERE app_id = @app_id AND name = @branch_name
+    FOR KEY SHARE
+)
+UPDATE updates target
+SET asset_mapping = source.asset_mapping
+FROM branch
+JOIN updates source ON source.branch_id = branch.id
+WHERE source.id = @source_id
+  AND target.id = @target_id
+  AND target.branch_id = branch.id;
+
 -- name: GetUpdateAssetMapping :one
 SELECT u.asset_mapping
 FROM updates u
