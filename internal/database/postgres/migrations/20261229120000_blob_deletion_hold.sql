@@ -27,8 +27,8 @@ BEGIN
     )
     SELECT max(deleting_until) INTO held_until FROM taken;
 
-    -- Set only when the sweep that wrote it never finished. The caller looks for
-    -- the blob next: by then it must be gone, or there to stay.
+    -- The sweep that wrote it died, or has not locked the rows yet. The caller
+    -- looks for the blob next: by then it must be gone, or there to stay.
     IF held_until IS NOT NULL THEN
         PERFORM pg_sleep(extract(epoch FROM held_until - clock_timestamp()));
         UPDATE tracked_blobs SET deleting_until = NULL
@@ -50,6 +50,10 @@ $$ LANGUAGE plpgsql;
 
 -- +goose Down
 -- +goose StatementBegin
+
+-- The restored trigger no longer waits for the deletes still on their way.
+LOCK TABLE tracked_blobs IN ACCESS EXCLUSIVE MODE;
+SELECT pg_sleep(greatest(0, extract(epoch FROM max(deleting_until) - clock_timestamp()))) FROM tracked_blobs;
 
 CREATE OR REPLACE FUNCTION track_update_blobs() RETURNS trigger AS $$
 DECLARE

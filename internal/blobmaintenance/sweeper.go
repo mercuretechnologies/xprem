@@ -76,7 +76,7 @@ func (s *Sweeper) sweepApp(ctx context.Context, appID pgtype.UUID) error {
 }
 
 // sweepBatch deletes the objects while their rows are locked: a publish naming
-// one of them waits, then sees it gone.
+// one of them waits until no delete can reach it any more.
 func (s *Sweeper) sweepBatch(ctx context.Context, appID pgtype.UUID, grace pgtype.Interval) (deletedCount int, mayHaveMore bool, err error) {
 	// Runs from before the claim, whose hold must outlast every delete sent.
 	deleteCtx, cancel := context.WithTimeout(ctx, s.deleteTimeout)

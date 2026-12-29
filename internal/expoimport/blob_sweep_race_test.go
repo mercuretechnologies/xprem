@@ -104,7 +104,6 @@ func (d *raceDeleter) DeleteMany(ctx context.Context, appId string, hashes []str
 }
 
 type raceHarness struct {
-	t          *testing.T
 	pool       *pgxpool.Pool
 	appId      string
 	store      objectstore.Store
@@ -147,6 +146,7 @@ func newRaceHarness(t *testing.T) *raceHarness {
 	local := objectstore.Open(objectstore.ModeLocal, directory)
 	slow := &raceStore{Store: local}
 	bucket.UseObjectStoreForTests(slow)
+	t.Cleanup(bucket.ResetBucketInstance)
 	served := bucket.GetBucket()
 
 	branchRepo := repository.NewPostgresBranchRepository(engine)
@@ -154,7 +154,6 @@ func newRaceHarness(t *testing.T) *raceHarness {
 	branches := services.NewBranchService(branchRepo, repository.NewPostgresChannelRepository(engine), updateRepo,
 		repository.NewPostgresRolloutRepository(engine), served.UpdateStore, served.PatchStore)
 	h := &raceHarness{
-		t:        t,
 		pool:     pool,
 		appId:    uuid.NewString(),
 		store:    local,
