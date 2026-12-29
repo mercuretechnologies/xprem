@@ -1,10 +1,13 @@
 package keyStore
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"xprem/config"
 	"xprem/internal/crypto"
+	"xprem/internal/kms"
 	"xprem/internal/providers/aws"
 	"xprem/internal/providers/gcp"
 )
@@ -22,8 +25,43 @@ func PrivateSigningKey(app config.AppConfig, keyID string) (string, error) {
 	return ReadPrivateKey(app, keyID, ReadSecret)
 }
 
+// ContentSigner signs contents with one key of an app, whether the server holds
+// the private key or asks a key management service for each signature.
+type ContentSigner struct {
+	// KeyFingerprint changes when the app signs with another key.
+	KeyFingerprint string
+	// Sign returns a base64 RSASSA-PKCS1-v1_5 SHA-256 signature.
+	Sign func(content []byte) (string, error)
+}
+
+func NewContentSigner(app config.AppConfig, keyID string) (ContentSigner, error) {
+	signingKey, exists := app.SigningKey(keyID)
+	if exists && signingKey.Keys.Mode == config.KeysModeKMS {
+		return newKMSContentSigner(signingKey.Keys.KMSKeyAddress)
+	}
+	privateKeyPEM, err := PrivateSigningKey(app, keyID)
+	if err != nil {
+		return ContentSigner{}, err
+	}
+	fingerprint, err := crypto.CreateHash([]byte(privateKeyPEM), "sha256", "hex")
+	return ContentSigner{KeyFingerprint: fingerprint, Sign: func(content []byte) (string, error) {
+		return crypto.SignRSASHA256(string(content), privateKeyPEM)
+	}}, err
+}
+
+func newKMSContentSigner(keyAddress string) (ContentSigner, error) {
+	// An address names one key for good, so it tells keys apart by itself.
+	fingerprint, err := crypto.CreateHash([]byte(keyAddress), "sha256", "hex")
+	return ContentSigner{KeyFingerprint: fingerprint, Sign: func(content []byte) (string, error) {
+		digest := sha256.Sum256(content)
+		signature, err := kms.SignManifestDigest(keyAddress, digest[:])
+		return base64.StdEncoding.EncodeToString(signature), err
+	}}, err
+}
+
 // ReadPublicKey returns the PEM public key of one signing key of the app, the
-// main one or an additional one, in every keys mode.
+// main one or an additional one, in every keys mode but key-management-service,
+// whose keys are read with kms.ReadKey.
 func ReadPublicKey(app config.AppConfig, keyID string, readSecret SecretReader) (string, error) {
 	return readKey(app, keyID, true, readSecret)
 }

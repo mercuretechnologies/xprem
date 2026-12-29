@@ -33,7 +33,7 @@ import (
 )
 
 func TestSigningCertificateRotation(t *testing.T) {
-	for _, mode := range []config.KeysMode{config.KeysModeDatabase, config.KeysModeAWSSM} {
+	for _, mode := range []config.KeysMode{config.KeysModeDatabase, config.KeysModeAWSSM, config.KeysModeKMS} {
 		t.Run(string(mode), func(t *testing.T) { rotateSigningCertificate(t, mode) })
 	}
 }
@@ -60,6 +60,11 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 		}
 		keys.PublicSecretId, keys.PrivateSecretId = keyPairSecrets("main")
 		nextPublicSecret, nextPrivateSecret = keyPairSecrets("next")
+	}
+	var nextKMSKey config.KeysConfig
+	if mode == config.KeysModeKMS {
+		kms := signingkeytest.UseAWSKMS(t)
+		keys, nextKMSKey = kms.NewKey(t), kms.NewKey(t)
 	}
 	id, err := service.CreateApp(ctx, "rotation", keys)
 	require.NoError(t, err)
@@ -127,7 +132,11 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	require.Equal(t, directive, verify("1", "main", main))
 	app, err := apps.GetAppByID(ctx, id)
 	require.NoError(t, err)
-	nextID, err := service.AddSigningKey(ctx, app, nextPublicSecret, nextPrivateSecret)
+	addNextKey := func() (string, error) { return service.AddSigningKey(ctx, app, nextPublicSecret, nextPrivateSecret) }
+	if mode == config.KeysModeKMS {
+		addNextKey = func() (string, error) { return service.AddKMSSigningKey(ctx, app, nextKMSKey.KMSKeyAddress) }
+	}
+	nextID, err := addNextKey()
 	require.NoError(t, err)
 	next := certificate(nextID)
 	require.True(t, next.NotAfter.After(time.Now().AddDate(9, 0, 0)))
@@ -155,7 +164,8 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 
 	app, err = apps.GetAppByID(ctx, id)
 	require.NoError(t, err)
-	if mode == config.KeysModeAWSSM {
+	switch mode {
+	case config.KeysModeAWSSM:
 		// A request racing the one above passed the same checks.
 		raced := config.SigningKey{Keys: config.SecretManagerKeys(mode, nextPublicSecret, nextPrivateSecret)}
 		require.ErrorIs(t, apps.AddSigningKey(ctx, id, uuid.NewString(), raced), repository.ErrSigningKeysChanged)
@@ -165,7 +175,10 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 		require.NoError(t, service.RetireSigningKey(ctx, app, "gone"))
 		app, err = apps.GetAppByID(ctx, id)
 		require.NoError(t, err)
-	} else {
+	case config.KeysModeKMS:
+		raced := config.SigningKey{Keys: nextKMSKey}
+		require.ErrorIs(t, apps.AddSigningKey(ctx, id, uuid.NewString(), raced), repository.ErrSigningKeysChanged)
+	default:
 		require.Empty(t, service.PresentApp(ctx, app).AdditionalSigningKeys)
 	}
 	require.ElementsMatch(t, []string{"main", nextID}, services.SigningKeyIDs(app))
@@ -207,9 +220,10 @@ func TestConcurrentSigningKeyRetirementsKeepAWorkingKey(t *testing.T) {
 	ctx := t.Context()
 	key := "key"
 	for mode, main := range map[string]repository.InsertAppParameters{
-		"database":            {SealedPrivateKey: &key, SealedPublicKey: &key},
-		"aws-secrets-manager": {AwsSecretIDPrivate: &key, AwsSecretIDPublic: &key},
-		"gcp-secret-manager":  {GcpSecretVersionNamePrivate: &key, GcpSecretVersionNamePublic: &key},
+		"database":               {SealedPrivateKey: &key, SealedPublicKey: &key},
+		"aws-secrets-manager":    {AwsSecretIDPrivate: &key, AwsSecretIDPublic: &key},
+		"gcp-secret-manager":     {GcpSecretVersionNamePrivate: &key, GcpSecretVersionNamePublic: &key},
+		"key-management-service": {KMSKeyAddress: &key},
 	} {
 		t.Run(mode, func(t *testing.T) {
 			main.ID, main.Name, main.KeysMode = uuid.NewString(), "retire", &mode

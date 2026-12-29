@@ -123,7 +123,7 @@ export default class Init extends Command {
     });
     const { codeSigningKeyId } = await promptAsync({
       message:
-        'Enter the key ID of this certificate: main, or the ID the dashboard shows for a key generated there or added from AWS Secrets Manager or Google Secret Manager.\n' +
+        'Enter the key ID of this certificate: main, or the ID the dashboard shows for a key generated there or added there from a secret manager or a key management service.\n' +
         '  A build that asks for another key ID never accepts an update.',
       name: 'codeSigningKeyId',
       type: 'text',

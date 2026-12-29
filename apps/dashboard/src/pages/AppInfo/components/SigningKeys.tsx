@@ -2,10 +2,14 @@ import { FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { DeleteDialog } from '@/components/ui/delete-dialog';
-import { SecretField, SecretFields } from '@/components/app-creation/keys-mode-selector';
+import {
+  KmsKeyField,
+  SecretField,
+  SecretFields,
+} from '@/components/app-creation/keys-mode-selector';
 import { useAppPermission, usePermissions } from '@/ee/lib/PermissionsContext';
 import { useToast } from '@/hooks/use-toast';
-import { api, describeApiError, KeysConfig, KeysMode, SigningKeySecrets } from '@/lib/api';
+import { api, describeApiError, KeysConfig, KeysMode, NewSigningKey } from '@/lib/api';
 
 const SECRET_FIELDS = {
   'aws-secrets-manager': {
@@ -38,22 +42,25 @@ export function SigningKeys({
   const [retiring, setRetiring] = useState<string>();
   const secretFields =
     mode === 'database' ? undefined : SECRET_FIELDS[mode as keyof typeof SECRET_FIELDS];
+  const isKms = mode === 'key-management-service';
   const [adding, setAdding] = useState(false);
   const [publicSecret, setPublicSecret] = useState('');
   const [privateSecret, setPrivateSecret] = useState('');
+  const [kmsKeyAddress, setKmsKeyAddress] = useState('');
   const reportError = (error: unknown) =>
     toast({ ...describeApiError(error, 'Signing key request failed'), variant: 'destructive' });
 
   const add = useMutation({
-    mutationFn: (named?: SigningKeySecrets) => api.addSigningKey(appId, named),
+    mutationFn: (newKey?: NewSigningKey) => api.addSigningKey(appId, newKey),
     onSuccess: ({ keyId }) => {
       toast({
-        title: secretFields ? 'Signing key added' : 'Signing key generated',
+        title: mode === 'database' ? 'Signing key generated' : 'Signing key added',
         description: keyId,
       });
       setAdding(false);
       setPublicSecret('');
       setPrivateSecret('');
+      setKmsKeyAddress('');
       return Promise.all([
         queryClient.invalidateQueries({ queryKey }),
         queryClient.invalidateQueries({ queryKey: ['appDetails', appId] }),
@@ -89,7 +96,11 @@ export function SigningKeys({
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    add.mutate({ publicSecret: publicSecret.trim(), privateSecret: privateSecret.trim() });
+    add.mutate(
+      isKms
+        ? { kmsKeyAddress: kmsKeyAddress.trim() }
+        : { publicSecret: publicSecret.trim(), privateSecret: privateSecret.trim() }
+    );
   };
 
   return (
@@ -111,7 +122,8 @@ export function SigningKeys({
               <code className="select-all break-all text-xs">{id}</code>
               {additionalKeys?.[id] && (
                 <p className="break-all font-mono text-xs text-muted-foreground">
-                  {additionalKeys[id].keys.publicSecretId ??
+                  {additionalKeys[id].keys.kmsKeyAddress ??
+                    additionalKeys[id].keys.publicSecretId ??
                     additionalKeys[id].keys.publicSecretVersionName}
                   <br />
                   {additionalKeys[id].keys.privateSecretId ??
@@ -134,40 +146,49 @@ export function SigningKeys({
           </li>
         ))}
       </ul>
-      {isAdmin && !secretFields && (
+      {isAdmin && mode === 'database' && (
         <Button size="sm" onClick={() => add.mutate(undefined)} disabled={add.isPending}>
           {add.isPending ? 'Generating…' : 'Generate signing key'}
         </Button>
       )}
-      {isAdmin && secretFields && !adding && (
+      {isAdmin && (secretFields || isKms) && !adding && (
         <Button size="sm" onClick={() => setAdding(true)}>
           Add key
         </Button>
       )}
-      {isAdmin && secretFields && adding && (
+      {isAdmin && (secretFields || isKms) && adding && (
         <form onSubmit={submit} className="space-y-3">
-          <SecretFields>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              The key is fetched from two secrets you manage in {secretFields.manager}: an RSA key
-              pair in PEM format. Create them first, nothing is created or changed there.
-            </p>
-            <SecretField
-              id="publicSecret"
-              label={`${secretFields.label} (Public Key)`}
-              placeholder={secretFields.placeholder}
-              value={publicSecret}
-              onChange={setPublicSecret}
+          {isKms && (
+            <KmsKeyField
+              value={kmsKeyAddress}
+              onChange={setKmsKeyAddress}
               disabled={add.isPending}
             />
-            <SecretField
-              id="privateSecret"
-              label={`${secretFields.label} (Private Key)`}
-              placeholder={secretFields.placeholder}
-              value={privateSecret}
-              onChange={setPrivateSecret}
-              disabled={add.isPending}
-            />
-          </SecretFields>
+          )}
+          {secretFields && (
+            <SecretFields>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                The key is fetched from two secrets you manage in {secretFields.manager}: an RSA key
+                pair in PEM format. Create them first, nothing is created or changed there.
+              </p>
+              <SecretField
+                id="publicSecret"
+                label={`${secretFields.label} (Public Key)`}
+                placeholder={secretFields.placeholder}
+                value={publicSecret}
+                onChange={setPublicSecret}
+                disabled={add.isPending}
+              />
+              <SecretField
+                id="privateSecret"
+                label={`${secretFields.label} (Private Key)`}
+                placeholder={secretFields.placeholder}
+                value={privateSecret}
+                onChange={setPrivateSecret}
+                disabled={add.isPending}
+              />
+            </SecretFields>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" size="sm" disabled={add.isPending}>
               {add.isPending ? 'Checking…' : 'Add key'}

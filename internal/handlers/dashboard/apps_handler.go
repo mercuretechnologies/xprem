@@ -311,16 +311,23 @@ func (h *AppHandler) AddSigningKeyHandler(w http.ResponseWriter, r *http.Request
 		handlers.RenderError(w, http.StatusInternalServerError, "app not resolved for this route")
 		return
 	}
-	var secrets struct {
+	var newKey struct {
 		PublicSecret  string `json:"publicSecret"`
 		PrivateSecret string `json:"privateSecret"`
+		KMSKeyAddress string `json:"kmsKeyAddress"`
 	}
 	// A database app sends no body: its key is generated.
-	if err := json.NewDecoder(r.Body).Decode(&secrets); err != nil && !errors.Is(err, io.EOF) {
+	if err := json.NewDecoder(r.Body).Decode(&newKey); err != nil && !errors.Is(err, io.EOF) {
 		handlers.RenderError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
-	keyID, err := h.appService.AddSigningKey(r.Context(), *app, secrets.PublicSecret, secrets.PrivateSecret)
+	var keyID string
+	var err error
+	if app.Keys.Mode == config.KeysModeKMS {
+		keyID, err = h.appService.AddKMSSigningKey(r.Context(), *app, newKey.KMSKeyAddress)
+	} else {
+		keyID, err = h.appService.AddSigningKey(r.Context(), *app, newKey.PublicSecret, newKey.PrivateSecret)
+	}
 	if err != nil {
 		renderSigningKeyError(w, err)
 		return

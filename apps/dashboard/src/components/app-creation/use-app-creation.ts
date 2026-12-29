@@ -34,6 +34,7 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
   const [privateSecretId, setPrivateSecretId] = useState('');
   const [publicSecretVersionName, setPublicSecretVersionName] = useState('');
   const [privateSecretVersionName, setPrivateSecretVersionName] = useState('');
+  const [kmsKeyAddress, setKmsKeyAddress] = useState('');
 
   const [importStep, setImportStep] = useState<ImportStep>('token');
   const [accessToken, setAccessToken] = useState('');
@@ -86,6 +87,7 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
     setPrivateSecretId('');
     setPublicSecretVersionName('');
     setPrivateSecretVersionName('');
+    setKmsKeyAddress('');
     setImportStep('token');
     setAccessToken('');
     setAccounts(null);
@@ -125,6 +127,7 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
       publicSecretVersionName: publicSecretVersionName.trim(),
       privateSecretVersionName: privateSecretVersionName.trim(),
     }),
+    ...(keysMode === 'key-management-service' && { kmsKeyAddress: kmsKeyAddress.trim() }),
   };
 
   const submitCreate = async (e: React.FormEvent) => {
@@ -259,6 +262,8 @@ export const useAppCreation = ({ onClose, onAppCreated }: UseAppCreationParams) 
     setPublicSecretVersionName,
     privateSecretVersionName,
     setPrivateSecretVersionName,
+    kmsKeyAddress,
+    setKmsKeyAddress,
 
     importStep,
     setImportStep,

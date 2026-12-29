@@ -25,6 +25,11 @@ const KEYS_MODES: { id: KeysMode; label: string; desc: string }[] = [
     label: 'Google Secret Manager',
     desc: 'Keys are fetched from secret versions you manage in Google Cloud.',
   },
+  {
+    id: 'key-management-service',
+    label: 'Key management service',
+    desc: 'AWS KMS, Google Cloud KMS or Azure Key Vault signs. The private key never leaves it.',
+  },
 ];
 
 // Same format the server checks when it creates the app.
@@ -63,6 +68,35 @@ export const SecretFields = ({ children }: { children: React.ReactNode }) => (
   <div className="space-y-3 p-3 rounded-lg border border-dashed border-border bg-muted/20 animate-in fade-in-50 duration-200">
     {children}
   </div>
+);
+
+type KmsKeyFieldProps = Pick<SecretFieldProps, 'value' | 'onChange' | 'disabled'>;
+
+export const KmsKeyField = (props: KmsKeyFieldProps) => (
+  <SecretFields>
+    <p className="text-xs leading-relaxed text-muted-foreground">
+      Create an RSA 2048 key that signs with PKCS#1 v1.5 and SHA-256, and allow this server to read
+      its public key and to sign with it. One signature is requested to check the key.
+    </p>
+    <SecretField
+      id="kmsKeyAddress"
+      label="Key address"
+      placeholder="arn:aws:kms:eu-west-1:123456789012:key/..."
+      {...props}
+    />
+    <ul className="space-y-1 break-all text-xs text-muted-foreground">
+      <li>
+        AWS, the key ARN: <code>arn:aws:kms:…:key/…</code>
+      </li>
+      <li>
+        Google Cloud, the key version: <code>projects/…/cryptoKeyVersions/1</code>
+      </li>
+      <li>
+        Azure, the key identifier with its version:{' '}
+        <code>https://my-vault.vault.azure.net/keys/my-key/…</code>
+      </li>
+    </ul>
+  </SecretFields>
 );
 
 export const KeysModeSelector = ({ creation, disabled }: KeysModeSelectorProps) => (
@@ -130,6 +164,14 @@ export const KeysModeSelector = ({ creation, disabled }: KeysModeSelectorProps) 
           title={GCP_SECRET_VERSION_PLACEHOLDER}
         />
       </SecretFields>
+    )}
+
+    {creation.keysMode === 'key-management-service' && (
+      <KmsKeyField
+        value={creation.kmsKeyAddress}
+        onChange={creation.setKmsKeyAddress}
+        disabled={disabled}
+      />
     )}
   </>
 );

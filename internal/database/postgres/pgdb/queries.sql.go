@@ -18,14 +18,15 @@ const addAppSigningKey = `-- name: AddAppSigningKey :execrows
 UPDATE apps
 SET additional_signing_keys = jsonb_set(additional_signing_keys, ARRAY[$1::text], $2::jsonb),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $3 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+WHERE id = $3 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager', 'key-management-service')
   AND $1 <> 'main' AND NOT (additional_signing_keys ? $1)
   AND (SELECT count(*) FROM jsonb_object_keys(additional_signing_keys))
-      + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> '')::int < $4::int
+      + (concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private, kms_key_address) <> '')::int < $4::int
   -- Two requests adding the same secrets at once must not both succeed.
   AND NOT EXISTS (SELECT 1 FROM jsonb_each(additional_signing_keys) AS known
                   WHERE known.value->'keys'->>'privateSecretId' = $2::jsonb->'keys'->>'privateSecretId'
-                     OR known.value->'keys'->>'privateSecretVersionName' = $2::jsonb->'keys'->>'privateSecretVersionName')
+                     OR known.value->'keys'->>'privateSecretVersionName' = $2::jsonb->'keys'->>'privateSecretVersionName'
+                     OR known.value->'keys'->>'kmsKeyAddress' = $2::jsonb->'keys'->>'kmsKeyAddress')
 `
 
 type AddAppSigningKeyParams struct {
@@ -1084,7 +1085,7 @@ func (q *Queries) GetApiKeysMetadataByAppID(ctx context.Context, appID pgtype.UU
 }
 
 const getAppByID = `-- name: GetAppByID :one
-SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url, gcp_secret_version_name_public, gcp_secret_version_name_private, additional_signing_keys FROM apps
+SELECT id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, created_at, updated_at, git_url, gcp_secret_version_name_public, gcp_secret_version_name_private, additional_signing_keys, kms_key_address FROM apps
 WHERE id = $1 LIMIT 1
 `
 
@@ -1107,6 +1108,7 @@ func (q *Queries) GetAppByID(ctx context.Context, id pgtype.UUID) (App, error) {
 		&i.GcpSecretVersionNamePublic,
 		&i.GcpSecretVersionNamePrivate,
 		&i.AdditionalSigningKeys,
+		&i.KmsKeyAddress,
 	)
 	return i, err
 }
@@ -3279,8 +3281,8 @@ func (q *Queries) InsertApiKeyBranchRule(ctx context.Context, arg InsertApiKeyBr
 }
 
 const insertApp = `-- name: InsertApp :one
-INSERT INTO apps (id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, gcp_secret_version_name_public, gcp_secret_version_name_private)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO apps (id, name, keys_mode, sealed_public_key, sealed_private_key, path_public_key, path_private_key, aws_secret_id_public, aws_secret_id_private, gcp_secret_version_name_public, gcp_secret_version_name_private, kms_key_address)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING id
 `
 
@@ -3296,6 +3298,7 @@ type InsertAppParams struct {
 	AwsSecretIDPrivate          *string     `json:"aws_secret_id_private"`
 	GcpSecretVersionNamePublic  *string     `json:"gcp_secret_version_name_public"`
 	GcpSecretVersionNamePrivate *string     `json:"gcp_secret_version_name_private"`
+	KmsKeyAddress               *string     `json:"kms_key_address"`
 }
 
 func (q *Queries) InsertApp(ctx context.Context, arg InsertAppParams) (pgtype.UUID, error) {
@@ -3311,6 +3314,7 @@ func (q *Queries) InsertApp(ctx context.Context, arg InsertAppParams) (pgtype.UU
 		arg.AwsSecretIDPrivate,
 		arg.GcpSecretVersionNamePublic,
 		arg.GcpSecretVersionNamePrivate,
+		arg.KmsKeyAddress,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -6040,11 +6044,12 @@ SET sealed_public_key = CASE WHEN $1::text = 'main' THEN NULL ELSE sealed_public
     aws_secret_id_private = CASE WHEN $1 = 'main' THEN NULL ELSE aws_secret_id_private END,
     gcp_secret_version_name_public = CASE WHEN $1 = 'main' THEN NULL ELSE gcp_secret_version_name_public END,
     gcp_secret_version_name_private = CASE WHEN $1 = 'main' THEN NULL ELSE gcp_secret_version_name_private END,
+    kms_key_address = CASE WHEN $1 = 'main' THEN NULL ELSE kms_key_address END,
     additional_signing_keys = additional_signing_keys - $1::text,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $2 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager')
+WHERE id = $2 AND keys_mode IN ('database', 'aws-secrets-manager', 'gcp-secret-manager', 'key-management-service')
   AND $1 <> $3::text
-  AND CASE WHEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private) <> ''
+  AND CASE WHEN concat(sealed_private_key, aws_secret_id_private, gcp_secret_version_name_private, kms_key_address) <> ''
       THEN additional_signing_keys || '{"main": null}'::jsonb
       ELSE additional_signing_keys
       END ?& ARRAY[$1, $3]

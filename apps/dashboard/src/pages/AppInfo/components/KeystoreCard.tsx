@@ -73,6 +73,12 @@ export const KeystoreCard = ({ isLoading, appData, showCertificates }: KeystoreC
               </div>
             )}
 
+            {appData?.keys?.kmsKeyAddress && (
+              <div className="space-y-3 border-t pt-4">
+                <KeyPathRow label="Key address" value={appData.keys.kmsKeyAddress} />
+              </div>
+            )}
+
             {appData && showCertificates && (
               <SigningKeys
                 key={appData.id}

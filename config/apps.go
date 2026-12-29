@@ -41,6 +41,7 @@ const (
 	KeysModeEnvironment KeysMode = "environment"
 	KeysModeDatabase    KeysMode = "database"
 	KeysModeGCPSM       KeysMode = "gcp-secret-manager"
+	KeysModeKMS         KeysMode = "key-management-service"
 )
 
 // gcpSecretVersionName matches a full Secret Manager version resource name,
@@ -74,6 +75,9 @@ type KeysConfig struct {
 	// projects/{project}/secrets/{secret}/versions/{version}
 	PublicSecretVersionName  string `json:"publicSecretVersionName,omitempty"`
 	PrivateSecretVersionName string `json:"privateSecretVersionName,omitempty"`
+
+	// mode=key-management-service: see ValidateKMSKeyAddress for its forms.
+	KMSKeyAddress string `json:"kmsKeyAddress,omitempty"`
 }
 
 const MainSigningKeyID = "main"
@@ -83,7 +87,8 @@ const MaxSigningKeys = 20
 
 // PublicKeySource returns what the mode stores for the public key: a file path
 // (local), a secret name (aws-secrets-manager, gcp-secret-manager), the key in
-// base64 (environment) or the sealed key (database).
+// base64 (environment), the sealed key (database) or the address of the key
+// (key-management-service).
 func (k KeysConfig) PublicKeySource() string {
 	switch k.Mode {
 	case KeysModeLocal:
@@ -96,6 +101,8 @@ func (k KeysConfig) PublicKeySource() string {
 		return k.SealedPublicKey
 	case KeysModeGCPSM:
 		return k.PublicSecretVersionName
+	case KeysModeKMS:
+		return k.KMSKeyAddress
 	}
 	return ""
 }
@@ -113,6 +120,8 @@ func (k KeysConfig) PrivateKeySource() string {
 		return k.SealedPrivateKey
 	case KeysModeGCPSM:
 		return k.PrivateSecretVersionName
+	case KeysModeKMS:
+		return k.KMSKeyAddress
 	}
 	return ""
 }
@@ -174,7 +183,7 @@ func (app AppConfig) HasSigningKey(id string) bool {
 }
 
 func (mode KeysMode) SupportsAdditionalSigningKeys() bool {
-	return mode == KeysModeDatabase || mode == KeysModeAWSSM || mode == KeysModeGCPSM
+	return mode == KeysModeDatabase || mode == KeysModeAWSSM || mode == KeysModeGCPSM || mode == KeysModeKMS
 }
 
 // AppDescriptor is the public-safe view of an AppConfig (no token, no keys)
@@ -354,10 +363,11 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 	// No config.IsDBMode() check here since to avoid circular depdency
 	isDBMode := os.Getenv("DB_URL") != ""
 	allowedModes := []string{string(KeysModeLocal), string(KeysModeAWSSM), string(KeysModeEnvironment)}
-	// gcp-secret-manager is DB mode only, like database: an app gets it when
-	// created through the API, and stateless mode has no env vars for it.
+	// gcp-secret-manager and key-management-service are DB mode only, like
+	// database: an app gets them when created through the API, and stateless
+	// mode has no env vars for them.
 	if isDBMode {
-		allowedModes = append(allowedModes, string(KeysModeDatabase), string(KeysModeGCPSM))
+		allowedModes = append(allowedModes, string(KeysModeDatabase), string(KeysModeGCPSM), string(KeysModeKMS))
 	}
 
 	if k.Mode == "" {
@@ -368,6 +378,10 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 	hasAWSSM := k.PublicSecretId != "" || k.PrivateSecretId != ""
 	hasEnv := k.PublicB64 != "" || k.PrivateB64 != ""
 	hasGCPSM := k.PublicSecretVersionName != "" || k.PrivateSecretVersionName != ""
+
+	if k.KMSKeyAddress != "" && k.Mode != KeysModeKMS {
+		return fmt.Errorf("%s: mode=%s must not set kmsKeyAddress", prefix, k.Mode)
+	}
 
 	switch k.Mode {
 	case KeysModeLocal:
@@ -420,6 +434,14 @@ func ValidateKeys(k *KeysConfig, prefix string) error {
 		if err := ValidateGCPSecretVersionName(k.PrivateSecretVersionName, prefix+".privateSecretVersionName"); err != nil {
 			return err
 		}
+	case KeysModeKMS:
+		if !isDBMode {
+			return fmt.Errorf("%s: mode=key-management-service is not allowed when DB_URL is not set", prefix)
+		}
+		if hasLocal || hasAWSSM || hasEnv || hasGCPSM {
+			return fmt.Errorf("%s: mode=key-management-service must only set kmsKeyAddress", prefix)
+		}
+		return ValidateKMSKeyAddress(k.KMSKeyAddress, prefix+".kmsKeyAddress")
 	default:
 		return fmt.Errorf("%s.mode=%q is invalid (expected %s)", prefix, k.Mode, strings.Join(allowedModes, "|"))
 	}

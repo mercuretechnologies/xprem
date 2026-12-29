@@ -41,6 +41,7 @@ export type KeysMode =
   | 'local'
   | 'aws-secrets-manager'
   | 'gcp-secret-manager'
+  | 'key-management-service'
   | 'environment'
   | 'database';
 
@@ -52,6 +53,7 @@ export type KeysConfig = {
   privateSecretId?: string;
   publicSecretVersionName?: string;
   privateSecretVersionName?: string;
+  kmsKeyAddress?: string;
   publicB64?: string;
   privateB64?: string;
   sealedPublicKey?: string;
@@ -103,7 +105,9 @@ export type AuditEventsPage = {
   count: number;
 };
 
-export type SigningKeySecrets = { publicSecret: string; privateSecret: string };
+export type NewSigningKey =
+  | { publicSecret: string; privateSecret: string }
+  | { kmsKeyAddress: string };
 
 export type AppDetails = AppDescriptor & {
   keys: KeysConfig;
@@ -1677,11 +1681,11 @@ export class ApiClient {
     return this.request<string[]>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`);
   }
 
-  public async addSigningKey(appId: string, secrets?: SigningKeySecrets) {
+  public async addSigningKey(appId: string, newKey?: NewSigningKey) {
     return this.request<{ keyId: string }>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(secrets ?? {}),
+      body: JSON.stringify(newKey ?? {}),
     });
   }
 
