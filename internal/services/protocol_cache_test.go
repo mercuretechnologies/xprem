@@ -84,7 +84,7 @@ func TestAppConfigRefillRacingARetireIsNeverServed(t *testing.T) {
 		AdditionalSigningKeys: config.SigningKeys{"next": {Keys: config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: "sealed", SealedPrivateKey: "sealed"}}},
 	}}
 	appService := NewAppService(repo)
-	protocolService := NewExpoProtocolService(repo, nil, nil, nil, nil, nil, nil)
+	protocolService := NewExpoProtocolService(repo, nil, nil, nil, nil, nil, nil, nil)
 	repo.afterRead = func() {
 		if err := appService.RetireSigningKey(ctx, repo.app, "next"); err != nil {
 			t.Fatalf("retire: %v", err)
@@ -139,7 +139,7 @@ func TestChannelBranchMappingCache(t *testing.T) {
 	repo := &countingChannelRepo{fakeChannelRepo: &fakeChannelRepo{mappings: map[string]*types.ChannelResolution{
 		"production": {Id: "1", BranchName: "main", Rollout: &types.ChannelRolloutInfo{ID: "r1", BranchName: "canary", Percentage: 30}},
 	}}}
-	protocolService := NewExpoProtocolService(fakeAppRepo{}, repo, nil, nil, nil, nil, nil)
+	protocolService := NewExpoProtocolService(fakeAppRepo{}, repo, nil, nil, nil, nil, nil, nil)
 	ctx := context.Background()
 	appId := "channel-mapping-cache-test"
 	cache2.GetCache().Delete(channelMappingCacheKey(appId, "production"))
@@ -178,7 +178,7 @@ func TestChannelBranchMappingCache(t *testing.T) {
 
 func TestChannelBranchMappingNilNeverCached(t *testing.T) {
 	repo := &countingChannelRepo{fakeChannelRepo: &fakeChannelRepo{mappings: map[string]*types.ChannelResolution{}}}
-	protocolService := NewExpoProtocolService(fakeAppRepo{}, repo, nil, nil, nil, nil, nil)
+	protocolService := NewExpoProtocolService(fakeAppRepo{}, repo, nil, nil, nil, nil, nil, nil)
 	ctx := context.Background()
 	appId := "channel-mapping-nil-test"
 	cache2.GetCache().Delete(channelMappingCacheKey(appId, "ghost"))

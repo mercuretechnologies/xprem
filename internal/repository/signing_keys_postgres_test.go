@@ -77,7 +77,7 @@ func rotateSigningCertificate(t *testing.T, mode config.KeysMode) {
 	_, err = channels.InsertChannel(ctx, id, &branchID, "production")
 	require.NoError(t, err)
 	updates := repository.NewPostgresUpdateRepository(engine)
-	protocol := services.NewExpoProtocolService(apps, channels, updates, services.NewUpdateService(updates), services.DefaultBranchRules(), nil, nil)
+	protocol := services.NewExpoProtocolService(apps, channels, updates, services.NewUpdateService(updates), services.DefaultBranchRules(), nil, nil, nil)
 	handler := handlers.NewExpoProtocolHandler(protocol)
 	poll := func(expect string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/manifest", nil)
