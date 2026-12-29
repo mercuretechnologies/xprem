@@ -110,6 +110,47 @@ func TestAppConfigRefillRacingARetireIsNeverServed(t *testing.T) {
 	}
 }
 
+// racingUpdateRepo lets a publish commit between a read of the latest update
+// and the moment its caller stores what it read.
+type racingUpdateRepo struct {
+	*fakeUpdateRepo
+	afterRead func()
+}
+
+func (r *racingUpdateRepo) GetLatestUpdateWithRollout(ctx context.Context, appId, branchName, runtimeVersion string, platform types.Platform) (*types.UpdateWithRollout, error) {
+	latest, err := r.fakeUpdateRepo.GetLatestUpdateWithRollout(ctx, appId, branchName, runtimeVersion, platform)
+	if afterRead := r.afterRead; afterRead != nil {
+		r.afterRead = nil
+		afterRead()
+	}
+	return latest, err
+}
+
+func TestLastUpdateRefillRacingAPublishIsNeverServed(t *testing.T) {
+	ctx := context.Background()
+	h := newRolloutTestHarness(t)
+	h.seed(seedRow{branch: "main", rtv: "1", platform: types.PlatformAndroid, id: 100, checked: true})
+	uploaded := h.seed(seedRow{branch: "main", rtv: "1", platform: types.PlatformAndroid, id: 200})
+	// Warm-ups over an empty repository, so that none of them repairs the cache.
+	publisher := NewDeploymentService(nil, NewUpdateService(&fakeUpdateRepo{}), h.updateRepo, fakeBlobStore{}, fakeUpdateStore{}, nil)
+	repo := &racingUpdateRepo{fakeUpdateRepo: h.updateRepo, afterRead: func() {
+		if _, err := publisher.MarkUpdateAsChecked(ctx, uploaded, types.NormalUpdate); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+	}}
+	reader := NewUpdateService(repo)
+
+	for _, expectedUpdateId := range []string{"100", "200"} {
+		latest, err := reader.GetLatestUpdate(ctx, h.appId, "main", "1", types.PlatformAndroid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if latest.UpdateId != expectedUpdateId {
+			t.Fatalf("served update %s, expected %s", latest.UpdateId, expectedUpdateId)
+		}
+	}
+}
+
 type countingChannelRepo struct {
 	*fakeChannelRepo
 	calls int

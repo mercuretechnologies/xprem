@@ -154,7 +154,6 @@ func (s *PostgresUpdateRepository) MarkUpdateAsChecked(ctx context.Context, upda
 	}
 	if rows == 0 {
 		// The conditional stamp refused: disambiguate on the row's own rollout state.
-		// A missing row keeps the pre-guard silent-success behavior.
 		row, lookupErr := s.engine.GetUpdateByBranchNameAndRuntime(ctx, pgdb.GetUpdateByBranchNameAndRuntimeParams{
 			AppID:   pgAppID,
 			ID:      updateIdInt,
@@ -163,7 +162,7 @@ func (s *PostgresUpdateRepository) MarkUpdateAsChecked(ctx context.Context, upda
 		})
 		if lookupErr != nil {
 			if database.IsNoRows(lookupErr) {
-				return nil
+				return &ErrResourceNotFound{Resource: "update", Identifier: update.UpdateId}
 			}
 			return fmt.Errorf("failed to disambiguate refused update check: %w", lookupErr)
 		}

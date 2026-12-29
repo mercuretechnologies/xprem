@@ -11,7 +11,6 @@ import (
 	"xprem/internal/repository"
 	"xprem/internal/services"
 	"xprem/internal/types"
-	update2 "xprem/internal/update"
 	"xprem/internal/validation"
 
 	"github.com/gorilla/mux"
@@ -71,10 +70,10 @@ func invalidateChannelRolloutCaches(appId string) {
 // control), dashboard summaries, and the details of the affected rows. It then
 // pre-warms both platform manifests so the next client hits warm caches.
 func (h *RolloutHandler) invalidateUpdateRolloutCaches(appId string, branchName string, runtimeVersion string, affectedRollouts []types.RolloutUpdate) {
+	services.ForgetLastUpdate(appId, branchName, runtimeVersion, types.PlatformIOS)
+	services.ForgetLastUpdate(appId, branchName, runtimeVersion, types.PlatformAndroid)
 	cache := cache2.GetCache()
 	cacheKeys := []string{
-		update2.ComputeLastUpdateCacheKey(appId, branchName, runtimeVersion, types.PlatformIOS),
-		update2.ComputeLastUpdateCacheKey(appId, branchName, runtimeVersion, types.PlatformAndroid),
 		dashboard.ComputeGetRuntimeVersionsCacheKey(appId, branchName),
 		dashboard.ComputeGetBranchesCacheKey(appId),
 		dashboard.ComputeGetChannelsCacheKey(appId),
