@@ -5,7 +5,10 @@ package repository_test
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
+	"xprem/internal/repository"
 	"xprem/internal/types"
 
 	"github.com/stretchr/testify/assert"
@@ -47,4 +50,43 @@ func TestGetUpdateAssetMappingUnknownUpdatePostgres(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Nil(t, stored)
+}
+
+func TestCopyUpdateAssetMappingReportsADeletedSource(t *testing.T) {
+	fixture := newRolloutFixture(t)
+	ctx := context.Background()
+	source, err := fixture.updates.CreateUpdate(ctx, fixture.appId, 100, rolloutTestDefaultBranch, rolloutTestRuntime, "ios", "abc123", "", nil)
+	require.NoError(t, err)
+	target, err := fixture.updates.CreateUpdate(ctx, fixture.appId, 200, rolloutTestDefaultBranch, rolloutTestRuntime, "ios", "abc123", "", nil)
+	require.NoError(t, err)
+	mapping := &types.UpdateAssetMapping{LaunchAsset: types.ShapedAsset{Hash: "launch-hash", Key: "launch-key"}}
+	require.NoError(t, fixture.updates.StoreUpdateAssetMapping(ctx, *source, mapping))
+
+	copied, err := fixture.updates.CopyUpdateAssetMapping(ctx, *source, *target)
+	require.NoError(t, err)
+	assert.True(t, copied)
+	stored, err := fixture.updates.GetUpdateAssetMapping(ctx, *target)
+	require.NoError(t, err)
+	assert.Equal(t, mapping.LaunchAsset, stored.LaunchAsset)
+
+	copied, err = fixture.updates.CopyUpdateAssetMapping(ctx, types.Update{AppId: fixture.appId, Branch: rolloutTestDefaultBranch, UpdateId: "300"}, *target)
+	require.NoError(t, err)
+	assert.False(t, copied)
+}
+
+func TestImportUpdateKeepsNoRowWhenItsBlobsAreMissing(t *testing.T) {
+	fixture := newRolloutFixture(t)
+	ctx := context.Background()
+	blobMissing := errors.New("blob missing")
+
+	_, err := fixture.updates.ImportUpdate(ctx, repository.ImportUpdateParams{
+		AppId: fixture.appId, UpdateId: 100, BranchName: rolloutTestDefaultBranch, RuntimeVersion: rolloutTestRuntime,
+		Platform: types.PlatformIOS, CreatedAt: time.Now(), CheckedAt: time.Now(),
+		VerifyBlobs: func(context.Context) error { return blobMissing },
+	})
+
+	require.ErrorIs(t, err, blobMissing)
+	exists, err := fixture.updates.UpdateExists(ctx, fixture.appId, rolloutTestDefaultBranch, 100)
+	require.NoError(t, err)
+	assert.False(t, exists)
 }

@@ -258,6 +258,43 @@ func (q *Queries) ConsumeRefreshToken(ctx context.Context, arg ConsumeRefreshTok
 	return i, err
 }
 
+const copyUpdateAssetMapping = `-- name: CopyUpdateAssetMapping :execrows
+WITH branch AS (
+    SELECT id FROM branches
+    WHERE app_id = $3 AND name = $4
+    FOR KEY SHARE
+)
+UPDATE updates target
+SET asset_mapping = source.asset_mapping
+FROM branch
+JOIN updates source ON source.branch_id = branch.id
+WHERE source.id = $1
+  AND target.id = $2
+  AND target.branch_id = branch.id
+`
+
+type CopyUpdateAssetMappingParams struct {
+	SourceID   int64       `json:"source_id"`
+	TargetID   int64       `json:"target_id"`
+	AppID      pgtype.UUID `json:"app_id"`
+	BranchName string      `json:"branch_name"`
+}
+
+// The key share lock makes a delete of the branch, and so of the source, wait
+// until the target names the same blobs.
+func (q *Queries) CopyUpdateAssetMapping(ctx context.Context, arg CopyUpdateAssetMappingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, copyUpdateAssetMapping,
+		arg.SourceID,
+		arg.TargetID,
+		arg.AppID,
+		arg.BranchName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countAuditLogEvents = `-- name: CountAuditLogEvents :one
 SELECT COUNT(*) FROM audit_log_events
 WHERE ($1::TEXT IS NULL OR actor_id = $1)
