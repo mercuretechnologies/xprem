@@ -446,7 +446,7 @@ func TestSkippingNotValidUpdatesAndCache(t *testing.T) {
 	file, _ := resolvedBucket.UpdateStore.GetFile(context.Background(), *lastUpdate, ".check")
 	defer file.Reader.Close()
 	cache := cache2.GetCache()
-	cacheKey := update.ComputeLastUpdateCacheKey("test-app-id", "branch-4", "1", "android")
+	cacheKey := update.ComputeLastUpdateCacheKey("test-app-id", "branch-4", "1", "android", "")
 	value := cache.Get(cacheKey)
 	assert.Equal(t, "{\"appId\":\"test-app-id\",\"branch\":\"branch-4\",\"runtimeVersion\":\"1\",\"updateId\":\"1674170951\",\"createdAt\":1674170951000000,\"updateUuid\":\"3f23a8c4-cd0e-a5a4-63f2-bb2841e95a01\"}", value, "Expected a specific value")
 	assert.NotNil(t, file.Reader, "Expected a file")
@@ -821,7 +821,7 @@ func TestPreWarmManifestCache(t *testing.T) {
 	cache := cache2.GetCache()
 
 	// Verify caches are empty before prewarm
-	lastUpdateKey := update.ComputeLastUpdateCacheKey("test-app-id", "branch-1", "1", "android")
+	lastUpdateKey := update.ComputeLastUpdateCacheKey("test-app-id", "branch-1", "1", "android", "")
 	assert.Equal(t, "", cache.Get(lastUpdateKey), "lastUpdate cache should be empty before prewarm")
 
 	// Run PreWarm synchronously (not as goroutine) for testing

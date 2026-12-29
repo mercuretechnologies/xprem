@@ -401,8 +401,8 @@ func (s *DeploymentService) MarkUpdateAsChecked(ctx context.Context, update type
 		}
 		return "", err
 	}
+	ForgetLastUpdate(update.AppId, update.Branch, update.RuntimeVersion, storedMetadata.Platform)
 	cacheKeys := []string{
-		update2.ComputeLastUpdateCacheKey(update.AppId, update.Branch, update.RuntimeVersion, storedMetadata.Platform),
 		branchesCacheKey,
 		channelsCacheKey,
 		runTimeVersionsCacheKey,

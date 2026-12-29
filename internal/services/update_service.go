@@ -82,7 +82,9 @@ func NewUpdateService(updateRepo UpdateRepository) *UpdateService {
 // envelope (no checked update yet) is deliberately never cached.
 func (s *UpdateService) getLatestUpdateEnvelope(ctx context.Context, appId string, branchName string, runtimeVersion string, platform types.Platform) (*types.UpdateWithRollout, error) {
 	envelopeCache := cache.GetCache()
-	cacheKey := update2.ComputeLastUpdateCacheKey(appId, branchName, runtimeVersion, platform)
+	// Read before the repository, never after: see ForgetLastUpdate.
+	generation := envelopeCache.Get(lastUpdateGenerationCacheKey(appId, branchName, runtimeVersion, platform))
+	cacheKey := update2.ComputeLastUpdateCacheKey(appId, branchName, runtimeVersion, platform, generation)
 	if cachedEnvelope, ok := cache.GetJSON[types.UpdateWithRollout](envelopeCache, cacheKey); ok {
 		return &cachedEnvelope, nil
 	}
