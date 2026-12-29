@@ -638,8 +638,8 @@ func (s *DeploymentService) RequestUploadURLs(ctx context.Context, params Reques
 		return nil, err
 	}
 
-	// Looked for only now that the mapping is stored: the sweep leaves a
-	// referenced blob alone, so one found here is still there at publish.
+	// Looked for only now that the mapping is stored: a blob an update names is
+	// never deleted, so one found here is still there at publish.
 	files := uploadFiles(params.Files)
 	storedBlobs := s.dedupExistingUploadAssets(ctx, params.AppID, params.RequestID, files)
 	if len(storedBlobs) > 0 {

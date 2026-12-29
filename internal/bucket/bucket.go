@@ -79,8 +79,7 @@ func ResetBucketInstance() {
 	once = sync.Once{}
 }
 
-// UseObjectStore is for tests.
-func UseObjectStore(store objectstore.Store) {
+func UseObjectStoreForTests(store objectstore.Store) {
 	bucketInstance = newBucket(store, false, "")
 	once = sync.Once{}
 }

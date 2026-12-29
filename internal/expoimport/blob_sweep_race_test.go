@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 	"xprem/config"
-	"xprem/internal/blobsweep"
+	"xprem/internal/blobmaintenance"
 	"xprem/internal/bucket"
 	"xprem/internal/database"
 	"xprem/internal/database/postgres"
@@ -146,7 +146,7 @@ func newRaceHarness(t *testing.T) *raceHarness {
 	directory := t.TempDir()
 	local := objectstore.Open(objectstore.ModeLocal, directory)
 	slow := &raceStore{Store: local}
-	bucket.UseObjectStore(slow)
+	bucket.UseObjectStoreForTests(slow)
 	served := bucket.GetBucket()
 
 	branchRepo := repository.NewPostgresBranchRepository(engine)
@@ -346,14 +346,14 @@ func (h *raceHarness) runImporter(running context.Context) {
 	}
 }
 
-func (h *raceHarness) runSweeper(running context.Context, sweeper *blobsweep.Sweeper) {
+func (h *raceHarness) runMaintainer(running context.Context, maintainer *blobmaintenance.Maintainer) {
 	for running.Err() == nil {
 		if rand.IntN(10) == 0 {
 			if _, err := h.pool.Exec(context.Background(), "DELETE FROM blob_backfills WHERE app_id = $1", h.appId); err != nil {
 				h.fail("restarting the backfill: %v", err)
 			}
 		}
-		if err := sweeper.Run(context.Background()); err != nil && !errors.Is(err, errInjectedSweepCrash) {
+		if err := maintainer.Run(context.Background()); err != nil && !errors.Is(err, errInjectedSweepCrash) {
 			h.fail("sweep: %v", err)
 		}
 		jitter(5 * time.Millisecond)
@@ -403,7 +403,7 @@ func TestBlobSweepNeverBreaksAPublishedUpdate(t *testing.T) {
 	h := newRaceHarness(t)
 	engine := &database.Engine{Queries: pgdb.New(h.pool), DB: h.pool}
 	deleter := &raceDeleter{blobs: bucket.GetBucket().BlobStore}
-	sweeper := blobsweep.New(engine, deleter, config.BlobCleanupDelete, 0, raceHold-20*time.Millisecond, 20*time.Millisecond)
+	maintainer := blobmaintenance.NewMaintainer(engine, blobmaintenance.NewSweeper(engine, deleter, config.BlobCleanupDelete, 0, raceHold-20*time.Millisecond, 20*time.Millisecond))
 
 	running, stop := context.WithTimeout(context.Background(), raceDuration)
 	defer stop()
@@ -420,7 +420,7 @@ func TestBlobSweepNeverBreaksAPublishedUpdate(t *testing.T) {
 	}
 	run(func() { h.runStranger(running) })
 	run(func() { h.runImporter(running) })
-	run(func() { h.runSweeper(running, sweeper) })
+	run(func() { h.runMaintainer(running, maintainer) })
 	run(func() {
 		for running.Err() == nil {
 			h.audit()
@@ -431,8 +431,8 @@ func TestBlobSweepNeverBreaksAPublishedUpdate(t *testing.T) {
 	time.Sleep(raceHold)
 
 	quiet := context.Background()
-	final := blobsweep.New(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, time.Minute, 0)
-	require.NoError(t, final.Run(quiet))
+	finalMaintainer := blobmaintenance.NewMaintainer(engine, blobmaintenance.NewSweeper(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, time.Minute, 0))
+	require.NoError(t, finalMaintainer.Run(quiet))
 	h.audit()
 
 	h.mu.Lock()
@@ -464,7 +464,7 @@ func TestASweepRightAfterABlobIsFoundDoesNotBreakTheUpdate(t *testing.T) {
 	h := newRaceHarness(t)
 	ctx := context.Background()
 	engine := &database.Engine{Queries: pgdb.New(h.pool), DB: h.pool}
-	sweeper := blobsweep.New(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, time.Minute, 0)
+	maintainer := blobmaintenance.NewMaintainer(engine, blobmaintenance.NewSweeper(engine, bucket.GetBucket().BlobStore, config.BlobCleanupDelete, 0, time.Minute, 0))
 
 	launchKey := bucket.BlobObjectKey(h.appId, raceHash("launch"))
 	n := 0
@@ -479,7 +479,7 @@ func TestASweepRightAfterABlobIsFoundDoesNotBreakTheUpdate(t *testing.T) {
 			var looks atomic.Int64
 			h.slow.afterFound = func(key string) {
 				if key == launchKey && looks.Add(1) == sweptLook {
-					assert.NoError(t, sweeper.Run(ctx))
+					assert.NoError(t, maintainer.Run(ctx))
 				}
 			}
 			reuse()

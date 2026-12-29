@@ -17,7 +17,7 @@ import (
 	"xprem/ee/sso"
 	"xprem/ee/symbolication"
 	"xprem/ee/telemetry"
-	"xprem/internal/blobsweep"
+	"xprem/internal/blobmaintenance"
 	"xprem/internal/bucket"
 	"xprem/internal/cache"
 	"xprem/internal/cdn"
@@ -185,13 +185,14 @@ func InitDependencies(ctx context.Context) (*AppContainer, func()) {
 		if err != nil {
 			log.Fatalf("Job system initialization failed: %v", err)
 		}
-		cleanupMode, cleanupGrace, err := config.BlobCleanup()
+		blobCleanupMode, blobCleanupGrace, err := config.BlobCleanupSettings()
 		if err != nil {
 			log.Fatal(err)
 		}
-		blobSweeper := blobsweep.New(dbEngine, resolvedBucket.BlobStore, cleanupMode, cleanupGrace, blobsweep.DeleteTimeout, blobsweep.SettleDelay)
-		blobsweep.RegisterWorker(jobsClient.Workers(), blobSweeper)
-		jobsClient.AddPeriodic(blobSweeper.PeriodicJob())
+		blobSweeper := blobmaintenance.NewSweeper(dbEngine, resolvedBucket.BlobStore, blobCleanupMode, blobCleanupGrace, blobmaintenance.DeleteTimeout, blobmaintenance.SettleDelay)
+		blobMaintainer := blobmaintenance.NewMaintainer(dbEngine, blobSweeper)
+		blobmaintenance.RegisterWorker(jobsClient.Workers(), blobMaintainer)
+		jobsClient.AddPeriodic(blobMaintainer.PeriodicJob())
 		rolloutRepo = repository.NewPostgresRolloutRepository(dbEngine)
 		bundlePatchRepo = repository.NewPostgresBundlePatchRepository(dbEngine)
 		sourcemapIndexRepo = symbolication.NewPostgresIndexRepository(dbEngine)

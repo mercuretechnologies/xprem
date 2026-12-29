@@ -151,6 +151,18 @@ SELECT id FROM branches
 WHERE name = $1 AND app_id = $2
 LIMIT 1;
 
+-- name: LockBranchForDelete :one
+-- NOT protected: a protected branch cannot be deleted by anyone, admins
+-- included, and lifting the protection is the explicit step. The guard runs
+-- inside the lock itself so a concurrent protect cannot race it; the repository
+-- disambiguates the 0-rows result into protected vs not-found.
+SELECT id FROM branches
+WHERE name = $1 AND app_id = $2 AND NOT protected
+FOR UPDATE;
+
+-- name: DeleteBranchByID :exec
+DELETE FROM branches WHERE id = $1;
+
 -- name: GetBranchesByAppID :many
 WITH latest_runtime AS (
     SELECT DISTINCT ON (u.branch_id)
@@ -407,6 +419,25 @@ WHERE updates.id = $1 AND branch_id = (
     WHERE app_id = $3
       AND name = $4
 );
+
+-- name: CopyUpdateAssetMapping :execrows
+-- The key share locks keep the source, and so the blobs it names, until the
+-- target names them too. Both rows are locked by id, as a branch delete does.
+WITH locked AS (
+    SELECT u.id, u.asset_mapping
+    FROM updates u
+    JOIN branches b ON b.id = u.branch_id
+    WHERE b.app_id = @app_id AND b.name = @branch_name AND u.id IN (@source_id, @target_id)
+    ORDER BY u.id
+    FOR KEY SHARE OF u
+), source AS (
+    SELECT locked.asset_mapping FROM locked WHERE locked.id = @source_id
+)
+UPDATE updates target
+SET asset_mapping = source.asset_mapping
+FROM source
+WHERE target.id = @target_id
+  AND target.branch_id = (SELECT tb.id FROM branches tb WHERE tb.app_id = @app_id AND tb.name = @branch_name);
 
 -- name: GetUpdateAssetMapping :one
 SELECT u.asset_mapping

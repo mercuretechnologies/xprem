@@ -1,4 +1,4 @@
-package blobsweep
+package blobmaintenance
 
 import (
 	"os"

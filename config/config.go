@@ -226,7 +226,7 @@ func LoadConfig() {
 	if _, err := parseBundleDiffingPatchMaxRatio(); err != nil {
 		log.Fatalf("Invalid BUNDLE_DIFFING_PATCH_MAX_RATIO: %v", err)
 	}
-	if _, _, err := BlobCleanup(); err != nil {
+	if _, _, err := BlobCleanupSettings(); err != nil {
 		log.Fatal(err)
 	}
 	if _, err := parseBundleDiffingPatchCacheSize(); err != nil {
@@ -303,7 +303,7 @@ const (
 	BlobCleanupDelete = "delete"
 )
 
-func BlobCleanup() (mode string, grace time.Duration, err error) {
+func BlobCleanupSettings() (mode string, grace time.Duration, err error) {
 	mode = GetEnv("BLOB_CLEANUP")
 	if mode != BlobCleanupOff && mode != BlobCleanupDryRun && mode != BlobCleanupDelete {
 		return "", 0, fmt.Errorf("invalid BLOB_CLEANUP: %q is not off, dry-run or delete", mode)

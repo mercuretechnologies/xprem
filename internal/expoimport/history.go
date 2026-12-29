@@ -318,10 +318,10 @@ func (s *Service) importHistoryUpdate(ctx context.Context, appId string, history
 	var inserted bool
 	for attempt := 0; ; attempt++ {
 		inserted, err = s.updateRepo.ImportUpdate(ctx, params)
-		if !errors.Is(err, errHistoryBlobMissing) || attempt == historyBlobRestores {
+		if !errors.Is(err, errHistoryBlobMissing) || attempt == maxHistoryBlobRestores {
 			break
 		}
-		// A sweep took the blob between its check in cas and the insert.
+		// Nothing kept the blob between its check in cas and the insert.
 		if _, skipReason, err = s.storeHistoryBlobs(ctx, appId, served); err != nil || skipReason != "" {
 			break
 		}
@@ -341,7 +341,7 @@ func (s *Service) importHistoryUpdate(ctx context.Context, appId string, history
 
 const (
 	historyDownloadConcurrency = 8
-	historyBlobRestores        = 2
+	maxHistoryBlobRestores     = 2
 )
 
 var errHistoryBlobMissing = errors.New("blob missing from cas")

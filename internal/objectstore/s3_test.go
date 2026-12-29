@@ -47,7 +47,7 @@ func TestS3DeleteReportsTheKeysTheStoreRefused(t *testing.T) {
 	assert.Empty(t, answers, "a refused key kept the next batch from being deleted")
 }
 
-func TestS3SingleAttemptReportsADeleteLeftWithoutAnAnswer(t *testing.T) {
+func TestS3WithoutRetriesReportsADeleteLeftWithoutAnAnswer(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
@@ -58,7 +58,7 @@ func TestS3SingleAttemptReportsADeleteLeftWithoutAnAnswer(t *testing.T) {
 	}))
 	defer server.Close()
 
-	failures := deleteS3Objects(context.Background(), testS3Client(server.URL), "bucket", []string{"key"}, s3SingleAttempt)
+	failures := deleteS3Objects(context.Background(), testS3Client(server.URL), "bucket", []string{"key"}, withoutS3Retries)
 
 	assert.Error(t, failures["key"])
 }

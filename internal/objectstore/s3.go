@@ -128,10 +128,10 @@ func (s *s3Store) DeleteMany(ctx context.Context, keys []string) map[string]erro
 		}
 		return failures
 	}
-	return deleteS3Objects(ctx, client, s.bucket, keys, s3SingleAttempt)
+	return deleteS3Objects(ctx, client, s.bucket, keys, withoutS3Retries)
 }
 
-func s3SingleAttempt(o *s3.Options) { o.Retryer = awssdk.NopRetryer{} }
+func withoutS3Retries(o *s3.Options) { o.Retryer = awssdk.NopRetryer{} }
 
 func deleteS3Objects(ctx context.Context, client *s3.Client, bucket string, keys []string, optFns ...func(*s3.Options)) map[string]error {
 	const batchSize = 1000
