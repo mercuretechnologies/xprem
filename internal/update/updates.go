@@ -39,8 +39,8 @@ func GetUpdateCheckStatus(ctx context.Context, update types.Update) time.Time {
 // changes (a published update is immutable): the TTL only reclaims storage.
 const ImmutableCacheTTLSeconds = 7 * 24 * 3600
 
-func ComputeLastUpdateCacheKey(appId string, branch string, runtimeVersion string, platform types.Platform) string {
-	return cache2.Key("lastUpdate", version.Version, appId, branch, runtimeVersion, string(platform))
+func ComputeLastUpdateCacheKey(appId string, branch string, runtimeVersion string, platform types.Platform, generation string) string {
+	return cache2.Key("lastUpdate", version.Version, appId, branch, runtimeVersion, string(platform), generation)
 }
 
 func ComputeMetadataCacheKey(appId string, branch string, runtimeVersion string, updateId string) string {

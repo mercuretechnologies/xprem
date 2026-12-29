@@ -11,7 +11,6 @@ import (
 	"xprem/internal/dashboard"
 	"xprem/internal/repository"
 	"xprem/internal/types"
-	update2 "xprem/internal/update"
 	"xprem/internal/validation"
 )
 
@@ -148,7 +147,7 @@ func (s *BranchService) DeleteBranch(ctx context.Context, branchName string, app
 		}
 		purgedRuntimeVersions[row.RuntimeVersion] = struct{}{}
 		for _, platform := range []types.Platform{types.PlatformIOS, types.PlatformAndroid} {
-			appCache.Delete(update2.ComputeLastUpdateCacheKey(appId, branchName, row.RuntimeVersion, platform))
+			ForgetLastUpdate(appId, branchName, row.RuntimeVersion, platform)
 			ForgetSurfableBranches(appId, row.RuntimeVersion, platform)
 		}
 	}

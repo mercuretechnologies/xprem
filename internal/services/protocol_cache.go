@@ -48,9 +48,12 @@ const (
 	// this one absorbs a fleet-wide boot rather than operator edits. Short enough
 	// that a publish shows up the next time a tester opens the panel.
 	surfableBranchesCacheTTLSeconds = 15
-	// Publish and rollout writes do delete this key, but a delete only reaches
-	// the replica that handled the write; the TTL bounds every other one.
+	// Publish and rollout writes do move the readers off this entry, but with a
+	// local cache only on the replica that handled the write; the TTL bounds
+	// every other one.
 	lastUpdateEnvelopeCacheTTLSeconds = 60
+	// Past lastUpdateEnvelopeCacheTTLSeconds this TTL only reclaims storage.
+	lastUpdateGenerationCacheTTLSeconds = 3600
 )
 
 func appConfigCacheKey(appId string, generation string) string {
@@ -69,6 +72,20 @@ func appConfigGenerationCacheKey(appId string) string {
 func forgetAppConfig(appId string) {
 	ttl := appConfigGenerationCacheTTLSeconds
 	_ = cache2.GetCache().Set(appConfigGenerationCacheKey(appId), uuid.NewString(), &ttl)
+}
+
+func lastUpdateGenerationCacheKey(appId string, branchName string, runtimeVersion string, platform types.Platform) string {
+	return cache2.Key("lastUpdate-generation", appId, branchName, runtimeVersion, string(platform))
+}
+
+// ForgetLastUpdate moves the readers to a new cache key, for the same reason
+// as forgetAppConfig.
+func ForgetLastUpdate(appId string, branchName string, runtimeVersion string, platform types.Platform) {
+	lastUpdateCache := cache2.GetCache()
+	ttl := lastUpdateGenerationCacheTTLSeconds
+	_ = lastUpdateCache.Set(lastUpdateGenerationCacheKey(appId, branchName, runtimeVersion, platform), uuid.NewString(), &ttl)
+	// Where readers land when Redis evicts the generation or fails to read it.
+	lastUpdateCache.Delete(update2.ComputeLastUpdateCacheKey(appId, branchName, runtimeVersion, platform, ""))
 }
 
 func updateTypeCacheKey(update types.Update) string {

@@ -16,7 +16,7 @@ import (
 func TestExportedPayloadCacheKeysEmbedReleaseVersion(t *testing.T) {
 	u := types.Update{AppId: "app", Branch: "branch", RuntimeVersion: "rt", UpdateId: "1"}
 	keys := map[string]string{
-		"lastUpdate":       update.ComputeLastUpdateCacheKey("app", "branch", "rt", "ios"),
+		"lastUpdate":       update.ComputeLastUpdateCacheKey("app", "branch", "rt", "ios", ""),
 		"metadata":         update.ComputeMetadataCacheKey("app", "branch", "rt", "1"),
 		"manifestResponse": update.ComputeManifestResponseCacheKey("app", "branch", "rt", "1", "ios"),
 		"manifestAsset":    update.ComputeManifestAssetCacheKey("app", u, "bundle.js"),

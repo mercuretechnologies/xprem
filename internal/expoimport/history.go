@@ -20,8 +20,8 @@ import (
 	"xprem/internal/jobs"
 	"xprem/internal/providers/expo"
 	"xprem/internal/repository"
+	"xprem/internal/services"
 	"xprem/internal/types"
-	update2 "xprem/internal/update"
 	"xprem/internal/validation"
 
 	"github.com/google/uuid"
@@ -520,11 +520,9 @@ func (s *Service) invalidateHistoryServingCaches(appId string, touched map[branc
 		dashboard.ComputeGetChannelsCacheKey(appId),
 	}
 	for entry := range touched {
-		keys = append(keys,
-			dashboard.ComputeGetRuntimeVersionsCacheKey(appId, entry.branch),
-			update2.ComputeLastUpdateCacheKey(appId, entry.branch, entry.runtime, types.PlatformIOS),
-			update2.ComputeLastUpdateCacheKey(appId, entry.branch, entry.runtime, types.PlatformAndroid),
-		)
+		keys = append(keys, dashboard.ComputeGetRuntimeVersionsCacheKey(appId, entry.branch))
+		services.ForgetLastUpdate(appId, entry.branch, entry.runtime, types.PlatformIOS)
+		services.ForgetLastUpdate(appId, entry.branch, entry.runtime, types.PlatformAndroid)
 	}
 	for _, key := range keys {
 		cache.Delete(key)
