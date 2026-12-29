@@ -103,8 +103,11 @@ export type AuditEventsPage = {
   count: number;
 };
 
+export type SigningKeySecrets = { publicSecret: string; privateSecret: string };
+
 export type AppDetails = AppDescriptor & {
   keys: KeysConfig;
+  additionalSigningKeys?: Record<string, { keys: KeysConfig }>;
   gitUrl?: string;
   createdAt?: number;
 };
@@ -1662,11 +1665,30 @@ export class ApiClient {
   }
 
   // The one route that answers something other than JSON.
-  public async downloadAppCertificate(appId: string): Promise<string> {
+  public async downloadAppCertificate(appId: string, keyId: string): Promise<string> {
     return this.request<string>(
-      `/api/apps/${encodeURIComponent(appId)}/certificate`,
+      `/api/apps/${encodeURIComponent(appId)}/signing-keys/${encodeURIComponent(keyId)}/certificate`,
       { method: 'GET' },
       'text'
+    );
+  }
+
+  public async listSigningKeys(appId: string) {
+    return this.request<string[]>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`);
+  }
+
+  public async addSigningKey(appId: string, secrets?: SigningKeySecrets) {
+    return this.request<{ keyId: string }>(`/api/apps/${encodeURIComponent(appId)}/signing-keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(secrets ?? {}),
+    });
+  }
+
+  public async retireSigningKey(appId: string, keyId: string) {
+    return this.request<void>(
+      `/api/apps/${encodeURIComponent(appId)}/signing-keys/${encodeURIComponent(keyId)}`,
+      { method: 'DELETE' }
     );
   }
 

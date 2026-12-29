@@ -165,7 +165,7 @@ func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
 	assert.Equal(t, "old", FetchSecret(testSecretName))
 	<-reads
 
-	// The failed refresh neither exits the process nor drops the value.
+	// The failed refresh does not drop the value.
 	failing.Store(true)
 	assert.Equal(t, "old", FetchSecret(testSecretName))
 	<-reads
@@ -173,6 +173,26 @@ func TestFetchSecretServesTheLastValueWhenTheReadFails(t *testing.T) {
 	for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		assert.Equal(t, "old", FetchSecret(testSecretName))
 	}
+}
+
+func TestFetchSecretReturnsNothingWhenTheFirstReadIsDenied(t *testing.T) {
+	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeSecretsManagerError(w, http.StatusBadRequest, "AccessDeniedException")
+	})
+
+	assert.Empty(t, FetchSecret(testSecretName))
+}
+
+func TestCheckSecretFailsOnARefusalNotOnAnOutage(t *testing.T) {
+	status, code := http.StatusBadRequest, "AccessDeniedException"
+	useFakeSecretsManager(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeSecretsManagerError(w, status, code)
+	})
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+
+	assert.ErrorContains(t, CheckSecret(testSecretName), testSecretName)
+	status, code = http.StatusInternalServerError, "InternalServiceError"
+	assert.NoError(t, CheckSecret(testSecretName))
 }
 
 func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
@@ -201,6 +221,9 @@ func TestSecretReadIsTransientOnlyForAnOutage(t *testing.T) {
 		"no secret string": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/x-amz-json-1.1")
 			_, _ = w.Write([]byte(`{"Name":"` + testSecretName + `"}`))
+		}, false},
+		"empty secret string": {func(w http.ResponseWriter, _ *http.Request) {
+			writeSecretString(w, "")
 		}, false},
 	}
 	for name, answer := range answers {

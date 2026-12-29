@@ -214,9 +214,9 @@ func TestSweepLeavesAnAppAloneUntilItsBackfillIsComplete(t *testing.T) {
 }
 
 type refusingDeleter struct {
-	blobs   *bucket.BlobStore
-	refused string
-	called  chan struct{}
+	blobs     *bucket.BlobStore
+	refused   string
+	refusedAt chan time.Time
 }
 
 func (d *refusingDeleter) DeleteMany(ctx context.Context, appId string, hashes []string) (map[string]error, error) {
@@ -224,7 +224,7 @@ func (d *refusingDeleter) DeleteMany(ctx context.Context, appId string, hashes [
 	failures, err := d.blobs.DeleteMany(ctx, appId, deletable)
 	if len(deletable) < len(hashes) {
 		failures[d.refused] = context.DeadlineExceeded
-		close(d.called)
+		d.refusedAt <- time.Now()
 	}
 	return failures, err
 }
@@ -235,21 +235,21 @@ func TestSweepHoldsABlobTheStoreDidNotConfirmDeleted(t *testing.T) {
 	f.publish(t, "gone", "unconfirmed", "deleted")
 	reuse := f.publish(t, "other", "other-bundle")
 	require.NoError(t, f.branches.DeleteBranchByName(ctx, f.appId, "gone"))
-	deleter := &refusingDeleter{blobs: f.blobs, refused: blobHash("unconfirmed"), called: make(chan struct{})}
+	deleter := &refusingDeleter{blobs: f.blobs, refused: blobHash("unconfirmed"), refusedAt: make(chan time.Time, 1)}
 	sweeper := f.sweeper(deleter, config.BlobCleanupDelete, 0)
 	swept := make(chan error, 1)
 	go func() { swept <- sweeper.Run(ctx) }()
 
+	var refusedAt time.Time
 	select {
-	case <-deleter.called:
+	case refusedAt = <-deleter.refusedAt:
 	case err := <-swept:
 		t.Fatalf("the sweep ended without deleting the blob: %v", err)
 	}
-	start := time.Now()
 	mapping := &types.UpdateAssetMapping{LaunchAsset: types.ShapedAsset{Hash: blobHash("unconfirmed")}}
 	require.NoError(t, f.updates.StoreUpdateAssetMapping(ctx, reuse, mapping))
 
-	assert.GreaterOrEqual(t, time.Since(start), sweeper.settle*8/10, "a publish reached the blob before the store had settled")
+	assert.GreaterOrEqual(t, time.Since(refusedAt), sweeper.settle, "a publish reached the blob before the store had settled")
 	require.NoError(t, <-swept)
 	assert.True(t, f.tracked(t, "unconfirmed"))
 	assert.False(t, f.tracked(t, "deleted"))

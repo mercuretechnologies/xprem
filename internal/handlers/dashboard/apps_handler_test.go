@@ -2,11 +2,15 @@ package handlers
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"xprem/config"
 	cache2 "xprem/internal/cache"
@@ -16,11 +20,13 @@ import (
 	"xprem/internal/repository"
 	"xprem/internal/services"
 
+	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 )
 
 // fakeAppRepo serves a fixed app list; only GetApps matters here.
 type fakeAppRepo struct {
+	services.SigningKeyWriter
 	apps []config.AppDescriptor
 }
 
@@ -98,6 +104,7 @@ func TestGetAppsHandlerFiltersAfterCacheRead(t *testing.T) {
 }
 
 type mutableAppRepo struct {
+	services.SigningKeyWriter
 	app config.AppConfig
 }
 
@@ -159,6 +166,57 @@ func TestUpdateAppGitURLHandlerRejectsInvalidOrMissingGitURL(t *testing.T) {
 	require.Empty(t, repo.app.GitURL)
 }
 
+// A parameter of /certificate selects nothing, as on a server that predates
+// rotation: the key comes from the path alone.
+func TestDownloadAppCertificateTakesTheKeyFromThePath(t *testing.T) {
+	master := make([]byte, 32)
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(master))
+	public, private, err := crypto.GenerateRSAKeyPair()
+	require.NoError(t, err)
+	sealedPublic, err := crypto.SealAESGCM([]byte(public), master, keyStore.AppKeyAAD("app-1", true))
+	require.NoError(t, err)
+	sealedPrivate, err := crypto.SealAESGCM([]byte(private), master, keyStore.AppKeyAAD("app-1", false))
+	require.NoError(t, err)
+	nextPublic, nextPrivate, err := crypto.GenerateRSAKeyPair()
+	require.NoError(t, err)
+	sealedNext, err := keyStore.SealKeyPair("app-1", "next", nextPublic, nextPrivate)
+	require.NoError(t, err)
+	next := config.SigningKey{Keys: sealedNext, CreatedAt: time.Now().UnixMilli()}
+	app := config.AppConfig{
+		Id:                    "app-1",
+		Keys:                  config.KeysConfig{Mode: config.KeysModeDatabase, SealedPublicKey: sealedPublic, SealedPrivateKey: sealedPrivate},
+		AdditionalSigningKeys: config.SigningKeys{"next": next},
+	}
+	handler := NewAppHandler(services.NewAppService(&mutableAppRepo{app: app}), nil)
+	router := mux.NewRouter()
+	router.HandleFunc("/certificate", handler.DownloadAppCertificateHandler)
+	router.HandleFunc("/signing-keys/{KEY_ID}/certificate", handler.DownloadAppCertificateHandler)
+	download := func(target string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		router.ServeHTTP(recorder, request.WithContext(services.WithApp(request.Context(), app)))
+		return recorder
+	}
+
+	recorder := download("/signing-keys/next/certificate")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	block, _ := pem.Decode(recorder.Body.Bytes())
+	require.NotNil(t, block)
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	require.NoError(t, err)
+	nextKey, err := crypto.ParseRSAPublicKeyPEM(nextPublic)
+	require.NoError(t, err)
+	require.True(t, nextKey.Equal(certificate.PublicKey))
+	require.Equal(t, http.StatusNotFound, download("/signing-keys/unknown/certificate").Code)
+
+	main := download("/certificate")
+	require.Equal(t, http.StatusOK, main.Code, main.Body.String())
+	require.Contains(t, main.Body.String(), "BEGIN CERTIFICATE")
+	recorder = download("/certificate?keyid=next")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Equal(t, main.Body.String(), recorder.Body.String())
+}
+
 // A certificate carrying a public key that is not the signing key's would
 // download fine and then verify no update, so the route refuses it and says why.
 func TestDownloadAppCertificateHandlerRefusesAMismatchedKeyPair(t *testing.T) {
@@ -187,4 +245,35 @@ func TestDownloadAppCertificateHandlerRefusesAMismatchedKeyPair(t *testing.T) {
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "does not match its private key")
 	require.NotContains(t, recorder.Body.String(), "BEGIN")
+}
+
+type signingKeyRepo struct {
+	mutableAppRepo
+	added int
+}
+
+func (r *signingKeyRepo) AddSigningKey(context.Context, string, string, config.SigningKey) error {
+	r.added++
+	return nil
+}
+
+// Secret names sent for a database app are refused, not silently dropped.
+func TestAddSigningKeyTakesNoSecretNameForADatabaseApp(t *testing.T) {
+	t.Setenv("DB_KEYS_MASTER_KEY_B64", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	app := config.AppConfig{Id: "app-1", Keys: config.KeysConfig{Mode: config.KeysModeDatabase}}
+	repo := &signingKeyRepo{}
+	handler := NewAppHandler(services.NewAppService(repo), nil)
+	admin := services.WithPrincipal(services.WithApp(context.Background(), app), &services.DashboardPrincipal{IsAdmin: true})
+	for body, status := range map[string]int{
+		"":   http.StatusCreated,
+		"{}": http.StatusCreated,
+		`{"publicSecret":"public","privateSecret":"private"}`: http.StatusBadRequest,
+		"{": http.StatusBadRequest,
+	} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/signing-keys", strings.NewReader(body))
+		handler.AddSigningKeyHandler(recorder, request.WithContext(admin))
+		require.Equal(t, status, recorder.Code, "body %q: %s", body, recorder.Body.String())
+	}
+	require.Equal(t, 2, repo.added)
 }

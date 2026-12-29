@@ -568,7 +568,7 @@ func (r *fakeChannelRepo) GetChannelBranchMapping(_ context.Context, _, channelN
 	return &mappingCopy, nil
 }
 
-type fakeAppRepo struct{}
+type fakeAppRepo struct{ SigningKeyWriter }
 
 func (fakeAppRepo) InsertApp(_ context.Context, _ repository.InsertAppParameters) (string, error) {
 	return "", nil
@@ -733,7 +733,7 @@ func newRolloutTestHarness(t *testing.T) *rolloutTestHarness {
 		channelRepo:       channelRepo,
 		rolloutRepo:       rolloutRepo,
 		updateService:     updateService,
-		protocolService:   NewExpoProtocolService(fakeAppRepo{}, channelRepo, updateRepo, updateService, DefaultBranchRules(), fakeBlobStore{}, fakePatchStore{}),
+		protocolService:   NewExpoProtocolService(fakeAppRepo{}, channelRepo, updateRepo, updateService, DefaultBranchRules(), fakeBlobStore{}, fakePatchStore{}, nil),
 		deploymentService: deploymentService,
 		rolloutService:    NewRolloutService(rolloutRepo, channelRepo, updateRepo, deploymentService),
 	}

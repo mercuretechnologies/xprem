@@ -27,6 +27,7 @@ type AppService struct {
 }
 
 type AppRepository interface {
+	SigningKeyWriter
 	InsertApp(ctx context.Context, app repository.InsertAppParameters) (string, error)
 	DeleteAppByID(ctx context.Context, id string) error
 	GetApps(ctx context.Context) ([]config.AppDescriptor, error)
@@ -92,17 +93,6 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 	}
 	switch keysConfig.Mode {
 	case config.KeysModeDatabase:
-		masterKeyStr := keyStore.ReadDBKeysMasterKey()
-		if masterKeyStr == "" {
-			return "", fmt.Errorf("master key is required for database keys mode")
-		}
-		masterKeyBytes := []byte(masterKeyStr)
-		if masterKeyBytes == nil {
-			return "", fmt.Errorf("invalid base64 configuration for master key")
-		}
-		if len(masterKeyBytes) != 32 {
-			return "", fmt.Errorf("decoded master key must be exactly 32 bytes (got %d)", len(masterKeyBytes))
-		}
 		pubPEM, privPEM, err := crypto.GenerateRSAKeyPair()
 		if err != nil {
 			return "", fmt.Errorf("failed to generate application signing keys: %w", err)
@@ -110,16 +100,12 @@ func (s *AppService) createApp(ctx context.Context, appId uuid.UUID, displayName
 		// Sealed under this app id, which is also the id the row is inserted
 		// with, so the binding is checked at unseal against the row the blob
 		// was actually read from. See keyStore.AppKeyAAD.
-		sealedPublicKey, err := crypto.SealAESGCM([]byte(pubPEM), masterKeyBytes, keyStore.AppKeyAAD(appId.String(), true))
+		sealedKeys, err := keyStore.SealKeyPair(appId.String(), config.MainSigningKeyID, pubPEM, privPEM)
 		if err != nil {
-			return "", fmt.Errorf("failed to seal public key: %w", err)
+			return "", fmt.Errorf("failed to seal the application signing keys: %w", err)
 		}
-		sealedPrivateKey, err := crypto.SealAESGCM([]byte(privPEM), masterKeyBytes, keyStore.AppKeyAAD(appId.String(), false))
-		if err != nil {
-			return "", fmt.Errorf("failed to seal private key: %w", err)
-		}
-		params.SealedPublicKey = &sealedPublicKey
-		params.SealedPrivateKey = &sealedPrivateKey
+		params.SealedPublicKey = &sealedKeys.SealedPublicKey
+		params.SealedPrivateKey = &sealedKeys.SealedPrivateKey
 
 	case config.KeysModeAWSSM:
 		params.AwsSecretIDPublic = &keysConfig.PublicSecretId
@@ -226,6 +212,12 @@ func (s *AppService) PresentApp(ctx context.Context, app config.AppConfig) confi
 	app.Keys.SealedPublicKey = ""
 	app.Keys.PrivateB64 = ""
 	app.Keys.PublicB64 = ""
+	// In database mode an additional key is its sealed key pair, so none goes
+	// out. In the secret manager modes it is only the names of two secrets,
+	// which the dashboard shows.
+	if app.Keys.Mode == config.KeysModeDatabase {
+		app.AdditionalSigningKeys = nil
+	}
 	if app.Keys.Mode == config.KeysModeLocal {
 		app.Keys.PrivatePath = helpers.MaskKeyPath(app.Keys.PrivatePath)
 		app.Keys.PublicPath = helpers.MaskKeyPath(app.Keys.PublicPath)
@@ -291,32 +283,33 @@ func (s *AppService) UpdateAppGitURL(ctx context.Context, app config.AppConfig, 
 	return nil
 }
 
-func (s *AppService) RetrieveAppCertificate(ctx context.Context, appId string) (string, error) {
+func (s *AppService) RetrieveAppCertificate(ctx context.Context, appId, keyID string) (string, error) {
 	app, err := s.appRepo.GetAppByID(ctx, appId)
 	if err != nil {
 		return "", err
 	}
-	return s.CertificateFor(ctx, app)
+	return s.CertificateFor(ctx, app, keyID)
 }
 
 // CertificateFor wraps the app's public key in a self-signed code-signing
 // certificate.
-func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig) (string, error) {
-	if app.Keys.Mode != config.KeysModeDatabase && app.Keys.Mode != config.KeysModeGCPSM {
-		return "", fmt.Errorf("app with id %s does not use database or gcp-secret-manager keys mode", app.Id)
+func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig, keyID string) (string, error) {
+	if keyID == "" {
+		keyID = config.MainSigningKeyID
 	}
-	publicKey := keyStore.GetPublicExpoKey(app)
-	privateKey := keyStore.GetPrivateExpoKey(app)
-	// Deterministic serial number by hashing the public key so it never changes
-	hash := sha256.Sum256([]byte(publicKey))
-	serialNumber := new(big.Int).SetBytes(hash[:8])
-
-	// 2. Deterministic Validity: Use the database app creation timestamp
-	// Convert your 13-digit millisecond timestamp safely
-	notBefore := time.UnixMilli(int64(app.CreatedAt)).UTC().Add(-1 * time.Hour)
-	pemCertificateString, err := crypto.GenerateSelfSignedCodeSigningCertificateFromPEM(publicKey, privateKey, app.Name, serialNumber, notBefore)
+	if !app.Keys.Mode.SupportsAdditionalSigningKeys() {
+		return "", validation.Errorf("keys.mode", "certificate download requires database, aws-secrets-manager or gcp-secret-manager keys")
+	}
+	// A stateless app has no creation date to start a certificate from.
+	if app.Keys.Mode == config.KeysModeAWSSM && !config.IsDBMode() {
+		return "", validation.Errorf("keys.mode", "certificate download requires the database control plane")
+	}
+	if !app.HasSigningKey(keyID) {
+		return "", keyStore.ErrUnknownSigningKey
+	}
+	certificate, err := certificateOf(app, keyID)
 	if err != nil {
-		return "", fmt.Errorf("failed to wrap public key in self-signed certificate: %w", err)
+		return "", err
 	}
 	// The one read we audit: key material access, behind its own permission.
 	recordManagementEvent(ctx, s.onAuditEvent, auditlog.Event{
@@ -325,6 +318,31 @@ func (s *AppService) CertificateFor(ctx context.Context, app config.AppConfig) (
 		TargetID:      app.Id,
 		TargetDisplay: app.Name,
 		AppID:         app.Id,
+		Metadata:      map[string]any{"key_id": keyID},
 	})
-	return pemCertificateString, nil
+	return certificate, nil
+}
+
+// certificateOf builds the certificate from the key pair on each call. Its
+// dates come from the creation of the key, so each call gives the same
+// certificate.
+func certificateOf(app config.AppConfig, keyID string) (string, error) {
+	signingKey, _ := app.SigningKey(keyID)
+	// A certificate goes into a build: memory may hold a secret from before
+	// it was corrected.
+	publicKeyPEM, err := keyStore.ReadPublicKey(app, keyID, keyStore.ReadFreshSecret)
+	if err != nil {
+		return "", err
+	}
+	privateKeyPEM, err := keyStore.ReadPrivateKey(app, keyID, keyStore.ReadFreshSecret)
+	if err != nil {
+		return "", err
+	}
+	return signingCertificate(publicKeyPEM, privateKeyPEM, app.Name, time.UnixMilli(signingKey.CreatedAt))
+}
+
+func signingCertificate(publicKey, privateKey, name string, createdAt time.Time) (string, error) {
+	hash := sha256.Sum256([]byte(publicKey))
+	serial := new(big.Int).SetBytes(hash[:8])
+	return crypto.GenerateSelfSignedCodeSigningCertificateFromPEM(publicKey, privateKey, name, serial, createdAt.UTC().Add(-time.Hour))
 }

@@ -245,7 +245,7 @@ func GenerateSelfSignedCodeSigningCertificateFromPEM(publicKeyPEM string, privat
 	if !privateKey.PublicKey.Equal(publicKey) {
 		return "", ErrKeyPairMismatch
 	}
-	notAfter := notBefore.AddDate(10, 0, 0) // Exactly 10 years from app creation date
+	notAfter := notBefore.AddDate(10, 0, 0)
 	return generateSelfSignedCodeSigningCertificate(publicKey, privateKey, commonName, serialNumber, notBefore, notAfter)
 }
 

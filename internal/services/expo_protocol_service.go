@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -35,6 +36,7 @@ type ExpoProtocolService struct {
 	branchRules   []BranchRule
 	blobStore     BlobStore
 	patchStore    PatchStore
+	patchCache    *PatchCache
 }
 
 type ManifestRequestParams struct {
@@ -47,7 +49,7 @@ type ManifestRequestParams struct {
 	ClientID              string
 	CurrentUpdateID       string
 	EmbeddedUpdateID      string
-	ExpectSignature       string
+	SigningKeyID          string
 	ExpoFatalError        string
 	RecentFailedUpdateIDs string
 	XpremBranch           string
@@ -118,7 +120,7 @@ func (e *ExpoProtocolError) Error() string { return e.Message }
 
 func (e *ExpoAssetError) Error() string { return e.Message }
 
-func NewExpoProtocolService(appRepo AppRepository, channelRepo ChannelRepository, updateRepo UpdateRepository, updateService *UpdateService, branchRules []BranchRule, blobStore BlobStore, patchStore PatchStore) *ExpoProtocolService {
+func NewExpoProtocolService(appRepo AppRepository, channelRepo ChannelRepository, updateRepo UpdateRepository, updateService *UpdateService, branchRules []BranchRule, blobStore BlobStore, patchStore PatchStore, patchCache *PatchCache) *ExpoProtocolService {
 	return &ExpoProtocolService{
 		appRepo:       appRepo,
 		channelRepo:   channelRepo,
@@ -127,6 +129,7 @@ func NewExpoProtocolService(appRepo AppRepository, channelRepo ChannelRepository
 		branchRules:   branchRules,
 		blobStore:     blobStore,
 		patchStore:    patchStore,
+		patchCache:    patchCache,
 	}
 }
 
@@ -145,15 +148,18 @@ func createMultipartResponse(headers map[string][]string, contentJSON []byte) (*
 
 // signContentBytes signs the exact bytes the response body carries, so the
 // signature can never drift from what is served.
-func (s *ExpoProtocolService) signContentBytes(ctx context.Context, appId string, contentJSON []byte, expectSignatureHeader string) (string, error) {
-	if expectSignatureHeader == "" {
+func (s *ExpoProtocolService) signContentBytes(ctx context.Context, appId string, contentJSON []byte, keyID string) (string, error) {
+	if keyID == "" {
 		return "", nil
 	}
 	appConfig, err := s.cachedAppConfig(ctx, appId)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch app config for app ID '%s': %w", appId, err)
 	}
-	privateKey := keyStore.GetPrivateExpoKey(appConfig)
+	privateKey, err := keyStore.PrivateSigningKey(appConfig, keyID)
+	if err != nil {
+		return "", err
+	}
 	// The key fingerprint is part of the cache key so a key rotation misses
 	// the cache instead of serving a signature made with the old key.
 	keyFingerprint, err := crypto.CreateHash([]byte(privateKey), "sha256", "hex")
@@ -248,7 +254,11 @@ func (s *ExpoProtocolService) PutResponse(ctx context.Context, w http.ResponseWr
 
 func (s *ExpoProtocolService) putRawResponse(ctx context.Context, w http.ResponseWriter, params ManifestRequestParams, contentJSON []byte, fieldName string) {
 	requestID := params.RequestID
-	signedHash, err := s.signContentBytes(ctx, params.AppID, contentJSON, params.ExpectSignature)
+	signedHash, err := s.signContentBytes(ctx, params.AppID, contentJSON, params.SigningKeyID)
+	if errors.Is(err, keyStore.ErrUnknownSigningKey) {
+		http.Error(w, err.Error(), http.StatusNotAcceptable)
+		return
+	}
 	if err != nil {
 		log.Printf("[RequestID: %s] Error signing content: %v", requestID, err)
 		http.Error(w, "Error signing content", http.StatusInternalServerError)
@@ -260,7 +270,7 @@ func (s *ExpoProtocolService) putRawResponse(ctx context.Context, w http.Respons
 		"content-type":        {"application/json; charset=utf-8"},
 	}
 	if signedHash != "" {
-		headers["expo-signature"] = []string{fmt.Sprintf("sig=\"%s\", keyid=\"main\"", signedHash)}
+		headers["expo-signature"] = []string{fmt.Sprintf(`sig="%s", keyid="%s"`, signedHash, escapeStructuredString(params.SigningKeyID))}
 	}
 	writer, buf, err := createMultipartResponse(headers, contentJSON)
 	if err != nil {
@@ -308,9 +318,13 @@ func (s *ExpoProtocolService) PutNoUpdateAvailableInResponse(ctx context.Context
 }
 
 func (s *ExpoProtocolService) ResolveUpdateForDevice(ctx context.Context, params ManifestRequestParams) (UpdateDecision, error) {
-	if _, err := s.cachedAppConfig(ctx, params.AppID); err != nil {
+	app, err := s.cachedAppConfig(ctx, params.AppID)
+	if err != nil {
 		log.Printf("[RequestID: %s] Unknown app id %q", params.RequestID, params.AppID)
 		return UpdateDecision{}, &ExpoProtocolError{StatusCode: http.StatusNotFound, Message: "Unknown app id"}
+	}
+	if params.SigningKeyID != "" && !app.HasSigningKey(params.SigningKeyID) {
+		return UpdateDecision{}, &ExpoProtocolError{StatusCode: http.StatusNotAcceptable, Message: keyStore.ErrUnknownSigningKey.Error()}
 	}
 
 	branchMap, err := s.channelBranchMapping(ctx, params.AppID, params.ChannelName)
@@ -495,18 +509,12 @@ func (s *ExpoProtocolService) resolveBSDiffAsset(ctx context.Context, params Ass
 		}
 	}
 
-	patch, err := s.patchStore.Get(ctx, params.AppID, branch, target, source)
+	body, err := s.patchCache.Get(ctx, params.AppID, branch, target, source)
 	if err != nil {
 		log.Printf("[RequestID: %s] Error reading patch %s -> %s: %v", params.RequestID, source, target, err)
 		return nil
 	}
-	if patch == nil {
-		return nil
-	}
-	defer patch.Reader.Close()
-	body, err := io.ReadAll(patch.Reader)
-	if err != nil {
-		log.Printf("[RequestID: %s] Error reading patch body %s -> %s: %v", params.RequestID, source, target, err)
+	if body == nil {
 		return nil
 	}
 	headers := assets.ExpoProtocolHeaders()

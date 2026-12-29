@@ -91,8 +91,8 @@ func sealLegacyKeysIntoDB(app config.AppConfig, params *pgdb.MigrateLegacyAppPar
 	// v1 server resolved it (file read, or b64 decode). Both return "" on any
 	// failure, which must abort: sealing an empty string would migrate cleanly
 	// and then break manifest signing at runtime.
-	publicKey := keyStore.GetPublicExpoKey(app)
-	privateKey := keyStore.GetPrivateExpoKey(app)
+	publicKey := keyStore.MainPublicKey(app)
+	privateKey := keyStore.MainPrivateKey(app)
 	if publicKey == "" || privateKey == "" {
 		return fmt.Errorf("app %q: cannot read the existing mode=%s signing keys to seal them into the database. "+
 			"Make sure the key files or env vars are readable by this process, then retry the migration",

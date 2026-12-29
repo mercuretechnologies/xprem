@@ -484,6 +484,15 @@ environment:
     enabled:
       - key: "bundleDiffing"
         is: "true"
+  # Memory each server keeps for the most requested patches, in MB, so that it
+  # does not read them from the storage for every device. Defaults server-side
+  # to 32 when unset; 0 keeps none.
+  - name: "BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB"
+    value: ""
+    required: false
+    enabled:
+      - key: "bundleDiffing"
+        is: "true"
   - name: "S3_BUCKET_AUDIT_LOGS_NAME"
     value: ""
     required:

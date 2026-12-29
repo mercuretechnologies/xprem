@@ -75,18 +75,39 @@ var secretAccessTimeout = 10 * time.Second
 // FetchSecret reads one Secrets Manager secret, memoized for secretCacheTTL:
 // signing paths call it per request.
 //
-// A failed read exits the process, except a slow one, and only when no value
-// is known: the refresh of a known value never exits.
+// It returns "" when the secret cannot be read: callers must never use that as
+// a key.
 func FetchSecret(secretName string) string {
-	value, err := secretCache.Get(secretName)
-	if errors.Is(err, context.DeadlineExceeded) {
-		// A slow read is not worth exiting for: the next call reads again.
-		return ""
-	}
-	if err != nil {
-		log.Fatalf("Failed to retrieve secret %s: %v", secretName, err)
-	}
+	value, _ := ReadSecret(secretName)
 	return value
+}
+
+// CheckSecret fails when Secrets Manager answers that the secret is not
+// readable. An outage is not a failure: a later FetchSecret reads again.
+func CheckSecret(secretName string) error {
+	_, err := ReadSecretWithoutRecordingFailure(secretName)
+	if err != nil && !secretReadIsTransient(err) {
+		return fmt.Errorf("secret %s is not readable: %w", secretName, err)
+	}
+	return nil
+}
+
+func ReadSecret(secretName string) (string, error) {
+	return secretCache.Get(secretName)
+}
+
+func ReadSecretWithoutRecordingFailure(secretName string) (string, error) {
+	return secretCache.GetWithoutRecordingFailure(secretName)
+}
+
+// FetchFreshSecret leaves the memo alone: a refused read would forget a value
+// in use.
+func FetchFreshSecret(secretName string) (string, error) {
+	value, err := secretCache.Reread(secretName)
+	if err != nil {
+		log.Printf("Failed to read secret %s: %v", secretName, err)
+	}
+	return value, err
 }
 
 func readSecret(secretName string) (string, error) {
@@ -109,7 +130,7 @@ func readSecret(secretName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if resp.SecretString == nil {
+	if awssdk.ToString(resp.SecretString) == "" {
 		return "", errors.New("the secret has no SecretString")
 	}
 	return *resp.SecretString, nil

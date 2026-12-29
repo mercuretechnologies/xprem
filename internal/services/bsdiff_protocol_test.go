@@ -85,7 +85,7 @@ func patchHarness(t *testing.T) (*rolloutTestHarness, *ExpoProtocolService, *rec
 	patchStore := &recordingPatchStore{patches: map[string][]byte{
 		bucket.BSDiffObjectKey(h.appId, "main", patchTestRequestedUUID, patchTestCurrentUUID): patchTestPatch,
 	}}
-	service := NewExpoProtocolService(fakeAppRepo{}, h.channelRepo, h.updateRepo, h.updateService, DefaultBranchRules(), fakePatchBlobStore{}, patchStore)
+	service := NewExpoProtocolService(fakeAppRepo{}, h.channelRepo, h.updateRepo, h.updateService, DefaultBranchRules(), fakePatchBlobStore{}, patchStore, NewPatchCache(patchStore, 1<<20))
 	return h, service, patchStore
 }
 
@@ -237,7 +237,7 @@ func TestResolveAssetCachesThePatchLookup(t *testing.T) {
 		assertPatchResult(t, result)
 	}
 	assert.Equal(t, 1, patchStore.existsCalls)
-	assert.Equal(t, 3, patchStore.readCalls, "the patch body itself is not cached")
+	assert.Equal(t, 1, patchStore.readCalls)
 	assert.Equal(t, 2, h.updateRepo.uuidLookups(), "current and requested updates are each read once")
 
 	// A missing patch is remembered too: storing it afterwards does not

@@ -229,6 +229,9 @@ func LoadConfig() {
 	if _, _, err := BlobCleanup(); err != nil {
 		log.Fatal(err)
 	}
+	if _, err := parseBundleDiffingPatchCacheSize(); err != nil {
+		log.Fatalf("Invalid BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB: %v", err)
+	}
 	for _, key := range []string{"OBSERVE_INGEST_LIMIT_PER_IP", "OBSERVE_INGEST_LIMIT_PER_APP"} {
 		if _, err := parseLimit(GetEnv(key)); err != nil {
 			log.Fatalf("Invalid %s: %v", key, err)
@@ -312,8 +315,26 @@ func BlobCleanup() (mode string, grace time.Duration, err error) {
 	return mode, time.Duration(hours) * time.Hour, nil
 }
 
+// BundleDiffingPatchCacheSize is how many bytes of patches the server keeps in
+// memory (BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB, default 32, 0 keeps none).
+func BundleDiffingPatchCacheSize() int64 {
+	size, err := parseBundleDiffingPatchCacheSize()
+	if err != nil {
+		size, _ = parseMB(DefaultEnvValues["BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB"])
+	}
+	return size
+}
+
 func parseBundleDiffingMaxBundleSize() (int64, error) {
 	return parseMB(GetEnv("BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB"))
+}
+
+func parseBundleDiffingPatchCacheSize() (int64, error) {
+	value := GetEnv("BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB")
+	if value == "0" {
+		return 0, nil
+	}
+	return parseMB(value)
 }
 
 func parseBundleDiffingPatchMaxRatio() (float64, error) {
@@ -398,10 +419,11 @@ var DefaultEnvValues = map[string]string{
 	// Bundle diffing (bsdiff patches between updates): off by default. Patches
 	// are served by this server, not the CDN, so a patch is only kept when it
 	// beats the gzipped bundle by a wide margin.
-	"BUNDLE_DIFFING":                    "false",
-	"BUNDLE_DIFFING_CDN_REDIRECT":       "false",
-	"BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB": "64",
-	"BUNDLE_DIFFING_PATCH_MAX_RATIO":    "0.3",
+	"BUNDLE_DIFFING":                     "false",
+	"BUNDLE_DIFFING_CDN_REDIRECT":        "false",
+	"BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB":  "64",
+	"BUNDLE_DIFFING_PATCH_MAX_RATIO":     "0.3",
+	"BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB": "32",
 
 	"BLOB_CLEANUP":             "off",
 	"BLOB_CLEANUP_GRACE_HOURS": "24",

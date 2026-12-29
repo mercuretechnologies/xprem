@@ -29,6 +29,7 @@ import (
 	"xprem/internal/handlers"
 	dashhandlers "xprem/internal/handlers/dashboard"
 	"xprem/internal/jobs"
+	"xprem/internal/keyStore"
 	"xprem/internal/mcp"
 	"xprem/internal/mcptools"
 	"xprem/internal/oauth"
@@ -149,6 +150,9 @@ func InitDependencies(ctx context.Context) (*AppContainer, func()) {
 		err := config.ValidateMasterKey()
 		if err != nil {
 			log.Fatalf("Invalid master key configuration: %v", err)
+		}
+		if err := keyStore.CheckDBKeysMasterKey(); err != nil {
+			log.Fatalf("The database master key cannot be read: %v", err)
 		}
 		log.Println("⚙️  [CONTROL] Initializing Control Plane (DB Mode)..")
 		dbConfig := database.LoadDBConfigFromEnv()
@@ -333,7 +337,8 @@ func InitDependencies(ctx context.Context) (*AppContainer, func()) {
 	if config.IsBundleDiffingCDNRedirect() && !cdn.SupportsPatchRedirect() {
 		log.Fatalf("BUNDLE_DIFFING_CDN_REDIRECT needs a CDN with an edge that can add response headers (CloudFront or CDN_BASE_URL); resolved CDN: %q", cdn.ResolvedType())
 	}
-	expoProtocolService := services.NewExpoProtocolService(appRepo, channelRepo, updateRepo, updateService, services.DefaultBranchRules(), resolvedBucket.BlobStore, resolvedBucket.PatchStore)
+	patchCache := services.NewPatchCache(resolvedBucket.PatchStore, config.BundleDiffingPatchCacheSize())
+	expoProtocolService := services.NewExpoProtocolService(appRepo, channelRepo, updateRepo, updateService, services.DefaultBranchRules(), resolvedBucket.BlobStore, resolvedBucket.PatchStore, patchCache)
 	deploymentService := services.NewDeploymentService(branchService, updateService, updateRepo, resolvedBucket.BlobStore, resolvedBucket.UpdateStore, bsDiffService)
 	deploymentService.SetOnAuditEvent(auditService.Record)
 	if sourcemapStore != nil {
