@@ -127,6 +127,17 @@ func TestLocalDeleteManySendsNothingOnceTheContextIsOver(t *testing.T) {
 	assert.True(t, exists)
 }
 
+func TestLocalDeleteManyKeepsTheFolderAPutMayWriteTo(t *testing.T) {
+	dir := t.TempDir()
+	store := Open(ModeLocal, dir)
+	put(t, store, "app/cas/one", "one")
+
+	require.Empty(t, store.DeleteMany(context.Background(), []string{"app/cas/one"}))
+
+	assert.NoFileExists(t, filepath.Join(dir, "app", "cas", "one"))
+	assert.DirExists(t, filepath.Join(dir, "app", "cas"))
+}
+
 func TestWithPrefixKeepsKeysRelative(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
