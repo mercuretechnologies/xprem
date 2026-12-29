@@ -19,11 +19,7 @@ type SecretReader = func(mode config.KeysMode, secretName string) (string, error
 // PrivateSigningKey returns the PEM private key the app signs a manifest with.
 // Secrets come from memory when they were read recently.
 func PrivateSigningKey(app config.AppConfig, keyID string) (string, error) {
-	readSecret := ReadSecret
-	if keyID == config.MainSigningKeyID {
-		readSecret = readMainKeySecret
-	}
-	return ReadPrivateKey(app, keyID, readSecret)
+	return ReadPrivateKey(app, keyID, ReadSecret)
 }
 
 // ReadPublicKey returns the PEM public key of one signing key of the app, the
@@ -94,18 +90,8 @@ func sealedKeyAAD(appID, keyID string, isPublicKey bool) []byte {
 	return AppKeyAAD(appID, isPublicKey)
 }
 
-// readMainKeySecret reads a secret of the main key as before an app could have
-// several keys: aws.FetchSecret exits the process when a first read is refused.
-func readMainKeySecret(mode config.KeysMode, secretName string) (string, error) {
-	if mode == config.KeysModeAWSSM {
-		return aws.FetchSecret(secretName), nil
-	}
-	return ReadSecret(mode, secretName)
-}
-
 // ReadSecret returns the value of a secret of the mode's manager, from memory
-// when it was read recently. Unlike aws.FetchSecret it never exits the
-// process: an unreadable key must only fail the requests that ask for it.
+// when it was read recently.
 func ReadSecret(mode config.KeysMode, name string) (string, error) {
 	var value string
 	var err error
@@ -119,7 +105,7 @@ func ReadSecret(mode config.KeysMode, name string) (string, error) {
 }
 
 // ReadSecretWithoutRecordingFailure is ReadSecret for a check that signs
-// nothing: were its failure recorded, the next aws.FetchSecret would exit on it.
+// nothing: were its failure recorded, manifest requests would be answered with it.
 func ReadSecretWithoutRecordingFailure(mode config.KeysMode, name string) (string, error) {
 	var value string
 	var err error

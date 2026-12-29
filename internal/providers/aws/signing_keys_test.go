@@ -17,7 +17,7 @@ func TestSigningKeysInSecretsManager(t *testing.T) {
 }
 
 // Adding a key can name the secret an app already signs with. Were its value
-// forgotten here, the next FetchSecret would exit the process.
+// forgotten here, the app would stop signing.
 func TestRefusedFreshReadKeepsTheValueInUse(t *testing.T) {
 	set := signingkeytest.UseAWSSecrets(t)
 	name := uuid.NewString()

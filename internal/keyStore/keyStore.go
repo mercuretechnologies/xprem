@@ -13,15 +13,15 @@ import (
 
 // MainPublicKey returns the PEM public half of the app's main signing key,
 // in every keys mode. It returns "" when the key is not configured or cannot
-// be read, except in aws-secrets-manager mode, where aws.FetchSecret exits.
+// be read.
 func MainPublicKey(app config.AppConfig) string {
-	publicKeyPEM, _ := ReadPublicKey(app, config.MainSigningKeyID, readMainKeySecret)
+	publicKeyPEM, _ := ReadPublicKey(app, config.MainSigningKeyID, ReadSecret)
 	return publicKeyPEM
 }
 
 // MainPrivateKey is MainPublicKey for the private half.
 func MainPrivateKey(app config.AppConfig) string {
-	privateKeyPEM, _ := ReadPrivateKey(app, config.MainSigningKeyID, readMainKeySecret)
+	privateKeyPEM, _ := ReadPrivateKey(app, config.MainSigningKeyID, ReadSecret)
 	return privateKeyPEM
 }
 
@@ -65,6 +65,13 @@ func ReadDBKeysMasterKey() string {
 	return ""
 }
 
+func CheckDBKeysMasterKey() error {
+	if secretId := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID"); secretId != "" {
+		return aws.CheckSecret(secretId)
+	}
+	return nil
+}
+
 // GetPrivateCloudfrontKey is deployment-global (one CDN per server) so it
 // stays on plain env vars and is not part of the per-app config.
 //
@@ -106,6 +113,17 @@ func GetPrivateCloudfrontKey() string {
 		return readPEMFile(path)
 	}
 	return ""
+}
+
+// HasPrivateCloudfrontKey counts a key kept in AWS Secrets Manager as present
+// without reading it: the CDN is chosen once per process, so an unreadable
+// secret would otherwise disable CloudFront until the next restart.
+func HasPrivateCloudfrontKey() bool {
+	mode := config.GetEnv("KEYS_STORAGE_TYPE")
+	if mode != "environment" && mode != "local" && config.GetEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID") != "" {
+		return true
+	}
+	return GetPrivateCloudfrontKey() != ""
 }
 
 var cloudfrontSourceMismatchOnce sync.Once

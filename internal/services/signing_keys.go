@@ -151,13 +151,6 @@ func readNewKeySecret(mode config.KeysMode, field, name string) (string, error) 
 var ErrNoOtherWorkingSigningKey = errors.New("this key was not retired: no other signing key of the app can be read and can sign right now")
 
 func hasUsableCertificate(app config.AppConfig, keyID string) bool {
-	// Unsealing exits when the first read of the master key fails.
-	masterKeySecretID := config.GetEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID")
-	if app.Keys.Mode == config.KeysModeDatabase && masterKeySecretID != "" {
-		if _, err := keyStore.ReadSecret(config.KeysModeAWSSM, masterKeySecretID); err != nil {
-			return false
-		}
-	}
 	certificatePEM, err := certificateOf(app, keyID)
 	if err != nil {
 		return false

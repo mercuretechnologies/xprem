@@ -214,8 +214,7 @@ func Run(t *testing.T, mode config.KeysMode, name func(string) string, set func(
 	repo.app.AdditionalSigningKeys["fixed"] = config.SigningKey{Keys: config.SecretManagerKeys(mode, name("fixed-public"), name("fixed-private"))}
 	requireCertificateOf(t, service, repo.app, "fixed", fixedPrivate)
 
-	// As on a replica that never read them: the first read of a secret is the
-	// one aws.FetchSecret exits on.
+	// As on a replica that never read them.
 	repo.app.Keys.PrivateSecretId, repo.app.Keys.PrivateSecretVersionName = name("gone"), name("gone")
 	repo.app.AdditionalSigningKeys["gone"] = config.SigningKey{
 		Keys: config.SecretManagerKeys(mode, name("gone-public"), name("gone-private")), CreatedAt: time.Now().UnixMilli(),

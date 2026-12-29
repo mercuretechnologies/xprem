@@ -28,6 +28,7 @@ import (
 	"xprem/internal/handlers"
 	dashhandlers "xprem/internal/handlers/dashboard"
 	"xprem/internal/jobs"
+	"xprem/internal/keyStore"
 	"xprem/internal/mcp"
 	"xprem/internal/mcptools"
 	"xprem/internal/oauth"
@@ -148,6 +149,9 @@ func InitDependencies(ctx context.Context) (*AppContainer, func()) {
 		err := config.ValidateMasterKey()
 		if err != nil {
 			log.Fatalf("Invalid master key configuration: %v", err)
+		}
+		if err := keyStore.CheckDBKeysMasterKey(); err != nil {
+			log.Fatalf("The database master key cannot be read: %v", err)
 		}
 		log.Println("⚙️  [CONTROL] Initializing Control Plane (DB Mode)..")
 		dbConfig := database.LoadDBConfigFromEnv()

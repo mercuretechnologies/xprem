@@ -31,10 +31,9 @@ func getCloudfrontKeyPairId() string {
 }
 
 func (c *CloudfrontCDN) isCDNAvailable() bool {
-	privateCloudfrontCert := keyStore.GetPrivateCloudfrontKey()
 	domain := getCloudfrontDomain()
 	keyPairId := getCloudfrontKeyPairId()
-	return privateCloudfrontCert != "" && domain != "" && keyPairId != ""
+	return keyStore.HasPrivateCloudfrontKey() && domain != "" && keyPairId != ""
 }
 
 func getSigner(key string) (crypto.Signer, error) {
