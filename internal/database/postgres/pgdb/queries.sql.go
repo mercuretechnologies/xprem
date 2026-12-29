@@ -259,38 +259,35 @@ func (q *Queries) ConsumeRefreshToken(ctx context.Context, arg ConsumeRefreshTok
 }
 
 const copyUpdateAssetMapping = `-- name: CopyUpdateAssetMapping :execrows
-WITH locked AS (
-    SELECT u.id, u.asset_mapping
-    FROM updates u
-    JOIN branches b ON b.id = u.branch_id
-    WHERE b.app_id = $2 AND b.name = $3 AND u.id IN ($4, $1)
-    ORDER BY u.id
-    FOR KEY SHARE OF u
-), source AS (
-    SELECT locked.asset_mapping FROM locked WHERE locked.id = $4
+WITH branch AS (
+    SELECT id FROM branches
+    WHERE app_id = $3 AND name = $4
+    FOR KEY SHARE
 )
 UPDATE updates target
 SET asset_mapping = source.asset_mapping
-FROM source
-WHERE target.id = $1
-  AND target.branch_id = (SELECT tb.id FROM branches tb WHERE tb.app_id = $2 AND tb.name = $3)
+FROM branch
+JOIN updates source ON source.branch_id = branch.id
+WHERE source.id = $1
+  AND target.id = $2
+  AND target.branch_id = branch.id
 `
 
 type CopyUpdateAssetMappingParams struct {
+	SourceID   int64       `json:"source_id"`
 	TargetID   int64       `json:"target_id"`
 	AppID      pgtype.UUID `json:"app_id"`
 	BranchName string      `json:"branch_name"`
-	SourceID   int64       `json:"source_id"`
 }
 
-// The key share locks keep the source, and so the blobs it names, until the
-// target names them too. Both rows are locked by id, as a branch delete does.
+// The key share lock makes a delete of the branch, and so of the source, wait
+// until the target names the same blobs.
 func (q *Queries) CopyUpdateAssetMapping(ctx context.Context, arg CopyUpdateAssetMappingParams) (int64, error) {
 	result, err := q.db.Exec(ctx, copyUpdateAssetMapping,
+		arg.SourceID,
 		arg.TargetID,
 		arg.AppID,
 		arg.BranchName,
-		arg.SourceID,
 	)
 	if err != nil {
 		return 0, err

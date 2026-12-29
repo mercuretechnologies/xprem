@@ -421,23 +421,20 @@ WHERE updates.id = $1 AND branch_id = (
 );
 
 -- name: CopyUpdateAssetMapping :execrows
--- The key share locks keep the source, and so the blobs it names, until the
--- target names them too. Both rows are locked by id, as a branch delete does.
-WITH locked AS (
-    SELECT u.id, u.asset_mapping
-    FROM updates u
-    JOIN branches b ON b.id = u.branch_id
-    WHERE b.app_id = @app_id AND b.name = @branch_name AND u.id IN (@source_id, @target_id)
-    ORDER BY u.id
-    FOR KEY SHARE OF u
-), source AS (
-    SELECT locked.asset_mapping FROM locked WHERE locked.id = @source_id
+-- The key share lock makes a delete of the branch, and so of the source, wait
+-- until the target names the same blobs.
+WITH branch AS (
+    SELECT id FROM branches
+    WHERE app_id = @app_id AND name = @branch_name
+    FOR KEY SHARE
 )
 UPDATE updates target
 SET asset_mapping = source.asset_mapping
-FROM source
-WHERE target.id = @target_id
-  AND target.branch_id = (SELECT tb.id FROM branches tb WHERE tb.app_id = @app_id AND tb.name = @branch_name);
+FROM branch
+JOIN updates source ON source.branch_id = branch.id
+WHERE source.id = @source_id
+  AND target.id = @target_id
+  AND target.branch_id = branch.id;
 
 -- name: GetUpdateAssetMapping :one
 SELECT u.asset_mapping

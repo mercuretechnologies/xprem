@@ -219,8 +219,8 @@ type ImportUpdateParams struct {
 	UpdateUUID     *string
 	PublishGroup   *string
 	AssetMapping   *types.UpdateAssetMapping
-	// VerifyBlobs runs between the insert and its commit, once the row keeps its
-	// blobs from being deleted; an error rolls the insert back.
+	// VerifyBlobs runs between the insert and its commit: an error rolls the
+	// insert back.
 	VerifyBlobs func(ctx context.Context) error
 }
 
