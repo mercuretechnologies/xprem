@@ -182,3 +182,32 @@ func TestUpdatesOlderThanTheTrackingAreRecorded(t *testing.T) {
 	assert.Len(t, marked, backfillPageSize+1)
 	assert.NotContains(t, marked, blobHash("shared"))
 }
+
+func TestAnAppCanBeDeletedWhileItsOlderUpdatesAreRecorded(t *testing.T) {
+	ctx := context.Background()
+	mapping := &types.UpdateAssetMapping{}
+	for i := range 300 {
+		mapping.Assets = append(mapping.Assets, types.ShapedAsset{Hash: blobHash(strconv.Itoa(i))})
+	}
+	for range 5 {
+		f := newMaintenanceFixture(t)
+		for range 10 {
+			require.NoError(t, f.updates.StoreUpdateAssetMapping(ctx, f.publish(t, "main", "bundle"), mapping))
+		}
+		f.forgetRecordedUpdates(t)
+		var both errgroup.Group
+		both.Go(func() error {
+			_, err := f.engine.Queries.BackfillUpdateBlobs(ctx, pgdb.BackfillUpdateBlobsParams{AppID: repository.ToPgUUID(f.appId), PageSize: backfillPageSize})
+			if database.IsNoRows(err) {
+				return nil
+			}
+			return err
+		})
+		both.Go(func() error {
+			time.Sleep(5 * time.Millisecond)
+			_, err := f.pool.Exec(ctx, "DELETE FROM apps WHERE id = $1", f.appId)
+			return err
+		})
+		require.NoError(t, both.Wait())
+	}
+}

@@ -20,10 +20,19 @@ WITH page AS (
       AND (u.branch_id, u.id) > ($2::bigint, $3::bigint)
     ORDER BY u.branch_id, u.id
     LIMIT $4
-    FOR KEY SHARE OF u
+), locked_app AS (
+    SELECT id FROM apps WHERE id = $1 FOR KEY SHARE
+), locked_branches AS (
+    SELECT b.id
+    FROM branches b
+    JOIN locked_app ON locked_app.id = b.app_id
+    WHERE b.id IN (SELECT page.branch_id FROM page)
+    FOR KEY SHARE OF b
 ), refs AS (
     SELECT page.branch_id, page.id, hash
-    FROM page, asset_mapping_blob_hashes(page.asset_mapping) AS hash
+    FROM page
+    JOIN locked_branches ON locked_branches.id = page.branch_id,
+    asset_mapping_blob_hashes(page.asset_mapping) AS hash
     WHERE page.asset_mapping IS NOT NULL
 ), tracked AS (
     INSERT INTO tracked_blobs AS tracked (app_id, hash)
@@ -52,8 +61,9 @@ type BackfillUpdateBlobsRow struct {
 	ID       int64 `json:"id"`
 }
 
-// The key share lock makes a delete of the branch wait: it would otherwise
-// remove the references between the two inserts below.
+// The key share locks make a delete of the app or of a branch wait: it would
+// otherwise remove the references between the two inserts below. They are taken
+// in the order of those deletes, the app then its branches.
 func (q *Queries) BackfillUpdateBlobs(ctx context.Context, arg BackfillUpdateBlobsParams) (BackfillUpdateBlobsRow, error) {
 	row := q.db.QueryRow(ctx, backfillUpdateBlobs,
 		arg.AppID,
